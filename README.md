@@ -25,6 +25,7 @@
 - 컴퓨터 켤 때 같이 켜기는 **처음엔 꺼져 있고**, 둘러보기 마지막 장이나 설정 창에서 켤 수 있습니다
 - 설정 파일: `%APPDATA%\PC상태펫\settings.json`
 - 지우기: 설정에서 자동 실행을 끈 뒤 폴더를 지우면 끝
+- 백신 검사(VirusTotal, v1.0): [exe](https://www.virustotal.com/gui/file/68476ee4d859d917eb8997eee6d3af59af8c509d9747203650ce351a395da128) · [zip](https://www.virustotal.com/gui/file/70a02fcebe61c676673e51037e8aa431f2bd84378e34a2c00b6ac962cbd5cbb8) — 악성으로 잡은 백신 없음
 
 ## 개인정보
 인터넷으로 아무것도 보내지 않습니다. CPU·메모리 같은 숫자는 내 PC 안에서만 읽습니다.
