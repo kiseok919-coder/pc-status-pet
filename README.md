@@ -32,7 +32,7 @@
 - 컴퓨터 켤 때 같이 켜기는 **처음엔 꺼져 있고**, 둘러보기 마지막 장이나 설정 창에서 켤 수 있습니다
 - 설정 파일: `%APPDATA%\PC상태펫\settings.json`
 - 지우기: 설정에서 자동 실행을 끈 뒤 폴더를 지우면 끝
-- 백신 검사(VirusTotal, v1.1): [zip](https://www.virustotal.com/gui/file/9e750516eb337df35af119d8d42e02fb29efc759044e7b87af54e5b44a6a01ad) 0/69 · [exe](https://www.virustotal.com/gui/file/97777f1816f3e85924bed5da202856c84f16815cda133c9f6a2fa87640762485) 3/69 — Microsoft Defender·V3·카스퍼스키·비트디펜더·ESET·어베스트 등 주요 백신은 모두 깨끗하고, 머신러닝 추정 엔진 3곳(Arctic Wolf·SecureAge·Skyhigh)만 잡았습니다. PyInstaller로 묶은 exe에 흔한 오탐이며, 소스 코드는 이 저장소에 전부 공개되어 있습니다.
+- 백신 검사(VirusTotal, v1.2): [exe](https://www.virustotal.com/gui/file/76b494391bd051d642557b928567ed234528c5488a9133c1dbb3616fea3221da) 2/47 — 머신러닝 추정 엔진 2곳(Unsafe·Malicious 표시)만 잡았고 Microsoft Defender 등 주요 백신은 깨끗합니다. PyInstaller로 묶은 exe에 흔한 오탐이며, 소스 코드는 이 저장소에 전부 공개되어 있습니다. 받은 파일이 공식 판인지는 앱 설정 창 아래 '✅ 공식 판' 표시로 확인할 수 있습니다.
 
 ## 개인정보
 인터넷으로 아무것도 보내지 않습니다. CPU·메모리 같은 숫자는 내 PC 안에서만 읽습니다.
