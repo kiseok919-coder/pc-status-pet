@@ -1,4 +1,5 @@
-# PC 상태 펫 v15 — 작업표시줄 위를 걸어다니는 펫 3마리
+# PC 상태 펫 v16 — 작업표시줄 위를 걸어다니는 펫 3마리
+#   v16: 모니터 작업 영역을 1초마다 다시 읽음(켜자마자 뜨면 보조 모니터 작업표시줄 밑으로 내려가던 문제)
 #   v15: 💡 개발 요청 · 🦴 간식 주기(후원) 버튼 — 펫 오른쪽 클릭 · 트레이 · 설정 창 아래
 #   v14: 정품 확인(공식 판 서명 검사, verify.py) — 설정 창 아래 · 트레이 메뉴 맨 위, 수정된 판이면 알림
 #   기본: 시바 = CPU, 포메 = 메모리, 사모예드 = 배터리 (설정 창에서 바꿈: CPU·메모리·배터리·디스크·인터넷)
@@ -31,7 +32,7 @@ RES = getattr(sys, '_MEIPASS', BASE)
 SETTINGS = os.path.join(os.environ.get('APPDATA', BASE), 'PC상태펫', 'settings.json')
 OLD_SETTINGS = os.path.join(BASE, 'settings.json')   # v9까지는 exe 옆에 저장
 APP_KEY = 'PC상태펫'
-APP_VERSION = '1.3'
+APP_VERSION = '1.3.1'
 REQUEST_URL = 'https://pcpet-ideas.web.app/'
 DONATE_URL = 'https://qr.kakaopay.com/Ej8artq2x'
 
@@ -849,6 +850,7 @@ class Ctrl:
                 d.drop()
 
     def every_second(self):
+        SCR.refresh()                           # 작업표시줄이 늦게 생기거나 옮겨져도 바닥을 맞춤(켤 때 한 번만 읽으면 화면 끝에 섬)
         st = self.stats
         st.read()
         fs = fullscreen_rect() if self.s.get('hide_fullscreen', True) else None
