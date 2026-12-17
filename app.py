@@ -1,4 +1,5 @@
-# PC 상태 펫 v13 — 작업표시줄 위를 걸어다니는 펫 3마리
+# PC 상태 펫 v14 — 작업표시줄 위를 걸어다니는 펫 3마리
+#   v14: 정품 확인(공식 판 서명 검사, verify.py) — 설정 창 아래 · 트레이 메뉴 맨 위, 수정된 판이면 알림
 #   기본: 시바 = CPU, 포메 = 메모리, 사모예드 = 배터리 (설정 창에서 바꿈: CPU·메모리·배터리·디스크·인터넷)
 #   v2: 잡기 · 던지기 · 창 제목줄 위에 걸터앉기
 #   v3: 확장 모니터 넘나들기 · 설정 창(크기·이름·맡을 숫자·활발함·이름표·경고 알림·자동 실행) · 걷기 8장
@@ -12,12 +13,13 @@
 #   v11: Gmarket Sans 글꼴 함께 넣음(fonts\) · 캐릭터를 그림으로 고르기 — 설정 카드 그림 칸 · 펫 오른쪽 클릭 · 둘러보기 2장
 #   v10: 설정 파일은 %APPDATA%\PC상태펫 (옛 exe 옆 파일은 읽어 옮김) · 자동 실행은 처음에 꺼 두고 둘러보기 마지막 장에서 묻기
 # 실행: pythonw app.py   (설정: 트레이 아이콘 더블클릭, 또는 바탕화면 아이콘을 한 번 더 실행)
-import sys, os, json, time, random, math, ctypes, winreg
+import sys, os, json, time, random, math, ctypes, winreg, threading
+import verify
 from collections import deque
 from ctypes import wintypes
 import psutil
-from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint, QEvent
-from PySide6.QtGui import (QGuiApplication, QPainter, QImage, QPixmap, QFont, QColor, QCursor,
+from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint, QEvent, QUrl
+from PySide6.QtGui import (QDesktopServices, QGuiApplication, QPainter, QImage, QPixmap, QFont, QColor, QCursor,
                            QIcon, QAction, QTransform, QPainterPath, QFontMetricsF)
 from PySide6.QtWidgets import QApplication, QWidget, QSystemTrayIcon, QMenu, QWidgetAction, QLabel, QToolTip
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
@@ -28,6 +30,7 @@ RES = getattr(sys, '_MEIPASS', BASE)
 SETTINGS = os.path.join(os.environ.get('APPDATA', BASE), 'PC상태펫', 'settings.json')
 OLD_SETTINGS = os.path.join(BASE, 'settings.json')   # v9까지는 exe 옆에 저장
 APP_KEY = 'PC상태펫'
+APP_VERSION = '1.2'
 KINDS = ['shiba', 'pome', 'samo']
 KIND_NAME = {'shiba': '시바', 'pome': '포메', 'samo': '사모예드', 'cat': '치즈 고양이', 'bunny': '솜사탕 토끼',
              'hammy': '햄스터', 'peng': '아기 펭귄', 'panda': '아기 판다', 'duck': '아기 오리'}
@@ -1242,6 +1245,10 @@ def main():
     s = load_settings()
     set_autostart(s.get('autostart', False))
     ctrl = Ctrl(s)
+    ctrl.integrity, ctrl.version = 'checking', APP_VERSION
+    def _check():                                   # 파일 60MB 해시 → 화면 멈추지 않게 따로
+        ctrl.integrity = verify.check(BASE, FROZEN)
+    threading.Thread(target=_check, daemon=True).start()
 
     from settings_ui import SettingsWindow
     from help_ui import HelpWindow, TourWindow
@@ -1284,6 +1291,14 @@ def main():
 
     tray = QSystemTrayIcon(QIcon(os.path.join(RES, 'sprites', 'shiba', '08.png')))
     menu = QMenu()
+    a_ver = QAction(verify.LABEL['checking'][0], menu)
+    a_ver.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(verify.OFFICIAL_URL)))
+    menu.addAction(a_ver); menu.addSeparator()
+    def upd_ver():
+        a_ver.setText(f"{verify.LABEL[ctrl.integrity][0]} v{APP_VERSION}"
+                      + (' — 공식 링크 열기' if ctrl.integrity in ('modified', 'unofficial') else ''))
+        a_ver.setEnabled(ctrl.integrity in ('modified', 'unofficial'))
+    menu.aboutToShow.connect(upd_ver)
     a_set = QAction('설정 열기', menu); a_set.triggered.connect(open_settings); menu.addAction(a_set)
     a_help = QAction('사용법', menu); a_help.triggered.connect(open_help); menu.addAction(a_help)
     a_call = QAction('모두 바닥으로 부르기', menu); a_call.triggered.connect(ctrl.call_all); menu.addAction(a_call)
@@ -1300,6 +1315,12 @@ def main():
     tray.activated.connect(lambda r: open_settings() if r == QSystemTrayIcon.DoubleClick else None)
     tray.setToolTip('PC 상태 펫')
     tray.show()
+    def warn_modified():                            # 확인 끝나면 한 번만, 수정된 판일 때만 알림
+        if ctrl.integrity == 'checking':
+            QTimer.singleShot(1000, warn_modified)
+        elif ctrl.integrity == 'modified':
+            tray.showMessage('PC 상태 펫 — 수정된 판', verify.LABEL['modified'][1], QSystemTrayIcon.Warning, 15000)
+    QTimer.singleShot(1000, warn_modified)
     if '--settings' in sys.argv:
         QTimer.singleShot(500, open_settings)
     if not s.get('tour_done'):

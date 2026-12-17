@@ -1,0 +1,28 @@
+PC 상태 펫 — 캐릭터 그림 라이선스 (sprites/ 폴더 전체와 icon.ico)
+Copyright (c) 2026 Hoozit (kiseok919-coder). All rights reserved.
+
+이 폴더의 캐릭터 그림(시바·포메·사모예드·치즈 고양이·솜사탕 토끼·햄스터·아기 펭귄·
+아기 판다·아기 오리와 그 모든 동작 그림)과 아이콘은 코드와 따로 저작권을 가집니다.
+코드의 MIT 라이선스는 이 그림에 적용되지 않습니다(v1.2부터).
+
+할 수 있는 것
+- 공식 판 PC 상태 펫을 내려받아 개인적으로 쓰기
+- 공식 판을 고치지 않은 그대로, 무료로 친구·가족에게 전해 주기
+- 이 저장소의 코드를 직접 빌드해 개인적으로 쓰기
+
+허락 없이 할 수 없는 것
+- 그림을 고쳐 쓰거나, 다른 프로그램·게임·웹사이트·굿즈·상품에 쓰기
+- 이 그림을 넣은 판을 다시 배포하거나 판매하기 (이름을 바꿔도 마찬가지)
+- AI 학습 자료로 쓰기
+
+허락이 필요하면 GitHub 저장소의 Issues로 문의해 주세요.
+https://github.com/kiseok919-coder/pc-status-pet
+
+---
+Character artwork license (sprites/ and icon.ico)
+Copyright (c) 2026 Hoozit (kiseok919-coder). All rights reserved.
+The MIT license of the source code does NOT cover these images (from v1.2).
+You may use the official release personally and share it unmodified, free of charge.
+You may not modify the images, use them in other software, products or merchandise,
+redistribute builds that contain them, or use them to train AI models, without written permission.
+Versions v1.0 and v1.1 were released under MIT and remain so.

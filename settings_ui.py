@@ -398,7 +398,9 @@ class SettingsWindow(QWidget):
         if open_help:
             b_help.clicked.connect(open_help)
         b_close = QPushButton('닫기'); b_close.setObjectName('primary'); b_close.clicked.connect(self.close)
-        foot.addWidget(b_call); foot.addWidget(b_test); foot.addWidget(b_help); foot.addStretch(1); foot.addWidget(b_close)
+        self.ver = lab('', 'hint'); self.ver.setOpenExternalLinks(True)
+        foot.addWidget(b_call); foot.addWidget(b_test); foot.addWidget(b_help); foot.addStretch(1)
+        foot.addWidget(self.ver); foot.addSpacing(10); foot.addWidget(b_close)
         root.addLayout(foot)
 
         self.timer = QTimer(self); self.timer.timeout.connect(self.refresh)
@@ -421,6 +423,14 @@ class SettingsWindow(QWidget):
     def refresh(self):
         for c in self.cards:
             c.refresh(self.ctrl.stats)
+        st = getattr(self.ctrl, 'integrity', 'dev')
+        if getattr(self, '_ver_st', None) != st:
+            self._ver_st = st
+            from verify import LABEL, OFFICIAL_URL
+            text = f"{LABEL[st][0]} v{getattr(self.ctrl, 'version', '')}"
+            if st in ('modified', 'unofficial'):
+                text += f' · <a href="{OFFICIAL_URL}">공식 판 받기</a>'
+            self.ver.setText(text); self.ver.setToolTip(LABEL[st][1])
 
     def apply(self, size_changed=False):
         if size_changed:

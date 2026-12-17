@@ -52,8 +52,17 @@ pip install pyinstaller; .\build.ps1   # dist\PC상태펫\PC상태펫.exe
 - 그림: Google Gemini로 그린 봉제 인형풍 시트를 초록 배경 키잉으로 잘라 프레임마다 맞췄습니다. (캐릭터 하나에 38장)
 - 모든 캐릭터는 이 프로젝트를 위해 새로 디자인했습니다.
 
+## 정품 확인
+v1.2부터 공식 판에는 파일 목록과 전자 서명(Ed25519)이 함께 들어 있습니다. 켜면 스스로 확인해서 설정 창 아래와 트레이 메뉴 맨 위에 보여 줍니다.
+- ✅ 공식 판 — 배포한 파일 그대로
+- ⚠️ 수정된 판 — 누군가 파일을 바꿨거나 더했거나 지웠어요. [공식 받기](https://github.com/kiseok919-coder/pc-status-pet/releases/latest)에서 다시 받아 주세요.
+- ℹ️ 공식 판 아님 — 직접 빌드했거나 다른 곳에서 받은 판
+
+확인은 내 PC 안에서만 하고 인터넷으로 아무것도 보내지 않습니다. exe 자체를 고쳐 확인을 빼 버린 판까지 막지는 못하니, 꼭 이 저장소의 Releases에서 받아 주세요.
+
 ## 라이선스
-MIT — 코드와 그림 모두. 자세한 내용은 [LICENSE](LICENSE).
+- **코드**: MIT — [LICENSE](LICENSE)
+- **캐릭터 그림·아이콘** (`sprites/`, `icon.ico`): All rights reserved — [sprites/LICENSE.txt](sprites/LICENSE.txt). 공식 판을 개인적으로 쓰고 그대로 무료로 전해 주는 건 괜찮지만, 그림을 고치거나 다른 곳에 쓰거나 그림이 든 판을 다시 배포할 수는 없습니다. (v1.0·v1.1은 그림까지 MIT로 배포되었고 그대로 남습니다.)
 
 글꼴 `fonts/` Gmarket Sans는 © eBay Korea Co., Ltd., SIL Open Font License 1.1 — [fonts/OFL.txt](fonts/OFL.txt).
 
