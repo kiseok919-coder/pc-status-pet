@@ -1,4 +1,5 @@
-# PC 상태 펫 v14 — 작업표시줄 위를 걸어다니는 펫 3마리
+# PC 상태 펫 v15 — 작업표시줄 위를 걸어다니는 펫 3마리
+#   v15: 💡 개발 요청 · 🦴 간식 주기(후원) 버튼 — 펫 오른쪽 클릭 · 트레이 · 설정 창 아래
 #   v14: 정품 확인(공식 판 서명 검사, verify.py) — 설정 창 아래 · 트레이 메뉴 맨 위, 수정된 판이면 알림
 #   기본: 시바 = CPU, 포메 = 메모리, 사모예드 = 배터리 (설정 창에서 바꿈: CPU·메모리·배터리·디스크·인터넷)
 #   v2: 잡기 · 던지기 · 창 제목줄 위에 걸터앉기
@@ -30,7 +31,13 @@ RES = getattr(sys, '_MEIPASS', BASE)
 SETTINGS = os.path.join(os.environ.get('APPDATA', BASE), 'PC상태펫', 'settings.json')
 OLD_SETTINGS = os.path.join(BASE, 'settings.json')   # v9까지는 exe 옆에 저장
 APP_KEY = 'PC상태펫'
-APP_VERSION = '1.2'
+APP_VERSION = '1.3'
+REQUEST_URL = 'https://pcpet-ideas.web.app/'
+DONATE_URL = 'https://qr.kakaopay.com/Ej8artq2x'
+
+
+def open_url(u):
+    QDesktopServices.openUrl(QUrl(u))
 KINDS = ['shiba', 'pome', 'samo']
 KIND_NAME = {'shiba': '시바', 'pome': '포메', 'samo': '사모예드', 'cat': '치즈 고양이', 'bunny': '솜사탕 토끼',
              'hammy': '햄스터', 'peng': '아기 펭귄', 'panda': '아기 판다', 'duck': '아기 오리'}
@@ -675,6 +682,9 @@ class DogWin(QWidget):
         m.addSeparator()
         m.addAction('⚙️ 설정 열기', c.open_settings)
         m.addAction('📖 사용법', c.open_help)
+        m.addSeparator()
+        m.addAction('💡 개발 요청 남기기', lambda: open_url(REQUEST_URL))
+        m.addAction('🦴 간식 주기 (후원)', lambda: open_url(DONATE_URL))
         m.exec(e.globalPos())
 
     def mouseMoveEvent(self, e):
@@ -1246,6 +1256,7 @@ def main():
     set_autostart(s.get('autostart', False))
     ctrl = Ctrl(s)
     ctrl.integrity, ctrl.version = 'checking', APP_VERSION
+    ctrl.open_url, ctrl.request_url, ctrl.donate_url = open_url, REQUEST_URL, DONATE_URL
     def _check():                                   # 파일 60MB 해시 → 화면 멈추지 않게 따로
         ctrl.integrity = verify.check(BASE, FROZEN)
     threading.Thread(target=_check, daemon=True).start()
@@ -1301,6 +1312,8 @@ def main():
     menu.aboutToShow.connect(upd_ver)
     a_set = QAction('설정 열기', menu); a_set.triggered.connect(open_settings); menu.addAction(a_set)
     a_help = QAction('사용법', menu); a_help.triggered.connect(open_help); menu.addAction(a_help)
+    menu.addAction('💡 개발 요청 남기기', lambda: open_url(REQUEST_URL))
+    menu.addAction('🦴 간식 주기 (후원)', lambda: open_url(DONATE_URL))
     a_call = QAction('모두 바닥으로 부르기', menu); a_call.triggered.connect(ctrl.call_all); menu.addAction(a_call)
     hide = QAction('잠시 숨기기', menu, checkable=True)
     def toggle_hide(on):

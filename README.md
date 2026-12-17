@@ -22,6 +22,7 @@
 - **경고 말풍선**: CPU·메모리가 너무 높거나 배터리가 부족하면 알려 줍니다
 - **여러 모니터**를 넘나들고, **전체화면**(게임·영상)일 때는 그 모니터에서 숨습니다
 - 설정 창 · 사용법 창 · 처음 켤 때 둘러보기
+- **💡 개발 요청 · 🦴 간식 주기**: 펫 오른쪽 클릭·트레이·설정 창에서 [개발 요청판](https://pcpet-ideas.web.app/)에 글을 남기거나 카카오페이로 후원할 수 있어요 (금액 자유). 모든 링크: [pcpet-ideas.web.app/links](https://pcpet-ideas.web.app/links)
 
 ## 설치 (exe)
 1. [Releases](../../releases)에서 `PC-Status-Pet-windows.zip`을 받아 원하는 폴더에 풉니다.
@@ -32,7 +33,7 @@
 - 컴퓨터 켤 때 같이 켜기는 **처음엔 꺼져 있고**, 둘러보기 마지막 장이나 설정 창에서 켤 수 있습니다
 - 설정 파일: `%APPDATA%\PC상태펫\settings.json`
 - 지우기: 설정에서 자동 실행을 끈 뒤 폴더를 지우면 끝
-- 백신 검사(VirusTotal, v1.2): [exe](https://www.virustotal.com/gui/file/76b494391bd051d642557b928567ed234528c5488a9133c1dbb3616fea3221da) 2/47 — 머신러닝 추정 엔진 2곳(Unsafe·Malicious 표시)만 잡았고 Microsoft Defender 등 주요 백신은 깨끗합니다. PyInstaller로 묶은 exe에 흔한 오탐이며, 소스 코드는 이 저장소에 전부 공개되어 있습니다. 받은 파일이 공식 판인지는 앱 설정 창 아래 '✅ 공식 판' 표시로 확인할 수 있습니다.
+- 백신 검사(VirusTotal, v1.3): [exe](https://www.virustotal.com/gui/file/0fcaf490493e98ced25c8c28aef16d248a5cfd8a64f3ed416865c038c5b7a278) 4/69 — 머신러닝 추정 엔진 4곳(Arctic Wolf 'Unsafe', CrowdStrike '의심 60%', SecureAge, Skyhigh)만 잡았고 Microsoft Defender·V3·카스퍼스키·비트디펜더·ESET 등 주요 백신은 깨끗합니다. PyInstaller로 묶은 exe에 흔한 오탐이며, 소스 코드는 이 저장소에 전부 공개되어 있습니다. 받은 파일이 공식 판인지는 앱 설정 창 아래 '✅ 공식 판' 표시로 확인할 수 있습니다.
 
 ## 개인정보
 인터넷으로 아무것도 보내지 않습니다. CPU·메모리 같은 숫자는 내 PC 안에서만 읽습니다.

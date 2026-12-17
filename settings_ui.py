@@ -399,7 +399,13 @@ class SettingsWindow(QWidget):
             b_help.clicked.connect(open_help)
         b_close = QPushButton('닫기'); b_close.setObjectName('primary'); b_close.clicked.connect(self.close)
         self.ver = lab('', 'hint'); self.ver.setOpenExternalLinks(True)
-        foot.addWidget(b_call); foot.addWidget(b_test); foot.addWidget(b_help); foot.addStretch(1)
+        foot.addWidget(b_call); foot.addWidget(b_test); foot.addWidget(b_help)
+        if hasattr(ctrl, 'open_url'):
+            b_req = QPushButton('💡 개발 요청'); b_req.clicked.connect(lambda: ctrl.open_url(ctrl.request_url))
+            b_don = QPushButton('🦴 간식 주기'); b_don.clicked.connect(lambda: ctrl.open_url(ctrl.donate_url))
+            b_don.setToolTip('카카오페이로 만든 사람에게 간식을 사 줄 수 있어요. 금액은 마음대로!')
+            foot.addWidget(b_req); foot.addWidget(b_don)
+        foot.addStretch(1)
         foot.addWidget(self.ver); foot.addSpacing(10); foot.addWidget(b_close)
         root.addLayout(foot)
 
