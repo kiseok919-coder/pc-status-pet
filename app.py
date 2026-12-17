@@ -1,0 +1,1295 @@
+# PC 상태 펫 v11 — 작업표시줄 위를 걸어다니는 펫 3마리
+#   기본: 시바 = CPU, 포메 = 메모리, 사모예드 = 배터리 (설정 창에서 바꿈: CPU·메모리·배터리·디스크·인터넷)
+#   v2: 잡기 · 던지기 · 창 제목줄 위에 걸터앉기
+#   v3: 확장 모니터 넘나들기 · 설정 창(크기·이름·맡을 숫자·활발함·이름표·경고 알림·자동 실행) · 걷기 8장
+#   v5: 화면 바깥 벽 타기 · 천장 매달려 가기(설정: 안 타기/벽만/벽+천장), 마우스가 다가오면 깜짝 놀라 떨어짐
+#   v6: 벽·천장으로 던지거나 가까이 놓으면 철썩 붙음(너무 세게 던지면 튕김)
+#   v7: 천장(설정에 따라 벽도)에서 떨어질 때 묘기 — 낙하산 · 슈퍼맨 · 공중제비
+#   v8: 이름표에 숫자별 이모티콘(배터리처럼 왼쪽 아이콘 + 오른쪽 상태)
+#   v9: 캐릭터 고르기(강아지 3종 + 고양이·토끼·햄스터·펭귄·판다·오리) · 사용법 창 · 처음 켤 때 둘러보기
+#   v11: Gmarket Sans 글꼴 함께 넣음(fonts\) · 캐릭터를 그림으로 고르기 — 설정 카드 그림 칸 · 펫 오른쪽 클릭 · 둘러보기 2장
+#   v10: 설정 파일은 %APPDATA%\PC상태펫 (옛 exe 옆 파일은 읽어 옮김) · 자동 실행은 처음에 꺼 두고 둘러보기 마지막 장에서 묻기
+# 실행: pythonw app.py   (설정: 트레이 아이콘 더블클릭, 또는 바탕화면 아이콘을 한 번 더 실행)
+import sys, os, json, time, random, math, ctypes, winreg
+from collections import deque
+from ctypes import wintypes
+import psutil
+from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint
+from PySide6.QtGui import (QGuiApplication, QPainter, QImage, QPixmap, QFont, QColor, QCursor,
+                           QIcon, QAction, QTransform, QPainterPath, QFontMetricsF)
+from PySide6.QtWidgets import QApplication, QWidget, QSystemTrayIcon, QMenu, QWidgetAction, QLabel
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+FROZEN = getattr(sys, 'frozen', False)
+BASE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
+RES = getattr(sys, '_MEIPASS', BASE)
+SETTINGS = os.path.join(os.environ.get('APPDATA', BASE), 'PC상태펫', 'settings.json')
+OLD_SETTINGS = os.path.join(BASE, 'settings.json')   # v9까지는 exe 옆에 저장
+APP_KEY = 'PC상태펫'
+KINDS = ['shiba', 'pome', 'samo']
+KIND_NAME = {'shiba': '시바', 'pome': '포메', 'samo': '사모예드', 'cat': '치즈 고양이', 'bunny': '솜사탕 토끼',
+             'hammy': '햄스터', 'peng': '아기 펭귄', 'panda': '아기 판다', 'duck': '아기 오리'}
+
+
+def chars():
+    """그림이 들어 있는 캐릭터만 (KIND_NAME 순서)"""
+    return [k for k in KIND_NAME if os.path.exists(os.path.join(RES, 'sprites', k, 'info.json'))]
+METRICS = [('cpu', 'CPU'), ('mem', '메모리'), ('bat', '배터리'), ('disk', '디스크'), ('net', '인터넷')]
+
+DEFAULT = {
+    'hide_fullscreen': True, 'cross_monitor': True, 'perch': True, 'autostart': False,
+    'label': 'always',          # always / hover / hidden
+    'activity': 'normal',       # calm / normal / lively
+    'climb': 'all',             # off / wall / all(벽+천장)
+    'trick': True,              # 떨어질 때 묘기
+    'trick_from': 'ceil',       # ceil(천장에서만) / both(벽에서도)
+    'tour_done': False,         # 처음 켤 때 둘러보기를 봤는지
+    'dogs': {
+        'shiba': {'char': 'shiba', 'show': True, 'size': 60, 'metric': 'cpu', 'name': ''},
+        'pome': {'char': 'pome', 'show': True, 'size': 60, 'metric': 'mem', 'name': ''},
+        'samo': {'char': 'samo', 'show': True, 'size': 60, 'metric': 'bat', 'name': ''},
+    },
+    'alerts': {
+        'cpu': {'on': True, 'value': 90},
+        'mem': {'on': True, 'value': 85},
+        'bat': {'on': True, 'value': 20},
+    },
+}
+
+STILL = {'sit': 8, 'lie': 9, 'sleep': 10, 'stretch': 11, 'fly': 14, 'dizzy': 15}
+RUN, HANG, SHAKE = [4, 5, 6, 7], [12, 13], [16, 17]
+GRAVITY = 2600.0
+MOVING = ('walk', 'run')
+CLIMBING = ('wall', 'ceil')
+
+
+def load_settings():
+    s = json.loads(json.dumps(DEFAULT))
+    try:
+        old = json.load(open(SETTINGS, encoding='utf-8'))
+    except Exception:
+        try:
+            old = json.load(open(OLD_SETTINGS, encoding='utf-8'))
+        except Exception:
+            old = {}
+    if 'size' in old and 'dogs' not in old:                     # v1·v2 설정 옮기기
+        for k in KINDS:
+            s['dogs'][k]['size'] = old['size']
+    for k, v in old.items():
+        if k == 'dogs':
+            for kind, d in v.items():
+                if kind in s['dogs']:
+                    s['dogs'][kind].update(d)
+        elif k == 'alerts':
+            for m, a in v.items():
+                if m in s['alerts']:
+                    s['alerts'][m].update(a)
+        elif k in s:
+            s[k] = v
+    return s
+
+
+def save_settings(s):
+    try:
+        os.makedirs(os.path.dirname(SETTINGS), exist_ok=True)
+        json.dump(s, open(SETTINGS, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+    except Exception:
+        pass
+
+
+# ---------- 컴퓨터 켤 때 자동 실행 (레지스트리 Run) ----------
+RUN_KEY = r'Software\Microsoft\Windows\CurrentVersion\Run'
+OLD_LNK = os.path.join(os.environ.get('APPDATA', ''), r'Microsoft\Windows\Start Menu\Programs\Startup\PC상태펫.lnk')
+
+
+def set_autostart(on):
+    if FROZEN:
+        cmd = f'"{sys.executable}"'
+    else:
+        pyw = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
+        cmd = f'"{pyw}" "{os.path.abspath(__file__)}"'
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            if on:
+                winreg.SetValueEx(k, APP_KEY, 0, winreg.REG_SZ, cmd)
+            else:
+                try:
+                    winreg.DeleteValue(k, APP_KEY)
+                except FileNotFoundError:
+                    pass
+    except Exception:
+        pass
+    try:                                                        # 옛 판(v1·v2)의 시작프로그램 바로가기는 지움(겹쳐 켜지지 않게)
+        if os.path.exists(OLD_LNK):
+            os.remove(OLD_LNK)
+    except Exception:
+        pass
+
+
+# ---------- PC 상태 ----------
+class Stats:
+    def __init__(self):
+        psutil.cpu_percent(None)
+        self.cpu = self.cpu_now = 10.0
+        self.mem = 0.0
+        self.bat, self.plug = None, True
+        self.disk_mb = self.net_mb = 0.0
+        self.t = time.perf_counter()
+        self.d0 = self._disk(); self.n0 = self._net()
+        self.read()
+
+    @staticmethod
+    def _disk():
+        try:
+            d = psutil.disk_io_counters()
+            return d.read_bytes + d.write_bytes
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _net():
+        try:
+            n = psutil.net_io_counters()
+            return n.bytes_recv + n.bytes_sent
+        except Exception:
+            return 0
+
+    def read(self):
+        now = time.perf_counter(); dt = max(0.2, now - self.t); self.t = now
+        c = psutil.cpu_percent(None)
+        self.cpu_now = c
+        self.cpu = self.cpu * 0.6 + c * 0.4
+        self.mem = psutil.virtual_memory().percent
+        b = psutil.sensors_battery()
+        if b:
+            self.bat, self.plug = b.percent, bool(b.power_plugged)
+        else:
+            self.bat, self.plug = None, True
+        d, n = self._disk(), self._net()
+        self.disk_mb = self.disk_mb * 0.5 + max(0, d - self.d0) / dt / 1e6 * 0.5
+        self.net_mb = self.net_mb * 0.5 + max(0, n - self.n0) / dt / 1e6 * 0.5
+        self.d0, self.n0 = d, n
+
+    def busy(self, metric):
+        """0~100 바쁨 정도 (load 계열)"""
+        if metric == 'cpu':
+            return self.cpu
+        if metric == 'disk':
+            return min(100.0, math.sqrt(self.disk_mb / 80) * 100)
+        if metric == 'net':
+            return min(100.0, math.sqrt(self.net_mb * 8 / 100) * 100)    # 100Mbps = 100
+        return 0.0
+
+    def text(self, metric):
+        if metric == 'cpu':
+            return f'🧠 CPU {self.cpu_now:.0f}%' + (' 🔥' if self.cpu_now >= 80 else '')
+        if metric == 'mem':
+            return f'💾 메모리 {self.mem:.0f}%' + (' 💦' if self.mem >= 85 else '')
+        if metric == 'bat':
+            if self.bat is None:
+                return '🔌 전원'
+            return f'🔋{self.bat:.0f}%' + (' ⚡' if self.plug else '')
+        if metric == 'disk':
+            v = self.disk_mb
+            return f'💽 디스크 {v:.1f}MB/s' if v < 10 else f'💽 디스크 {v:.0f}MB/s'
+        if metric == 'net':
+            v = self.net_mb
+            return f'📶 인터넷 {v:.1f}MB/s' if v < 10 else f'📶 인터넷 {v:.0f}MB/s'
+        return ''
+
+    def big(self, metric):
+        """설정 창 카드에 크게 보일 숫자"""
+        if metric == 'cpu':
+            return f'{self.cpu_now:.0f}%'
+        if metric == 'mem':
+            return f'{self.mem:.0f}%'
+        if metric == 'bat':
+            return '전원' if self.bat is None else f'{self.bat:.0f}%' + ('⚡' if self.plug else '')
+        if metric == 'disk':
+            return f'{self.disk_mb:.1f}MB/s'
+        if metric == 'net':
+            return f'{self.net_mb:.1f}MB/s'
+        return ''
+
+
+# ---------- 윈도우 함수 ----------
+user32 = ctypes.windll.user32
+dwmapi = ctypes.windll.dwmapi
+MY_PID = os.getpid()
+user32.WindowFromPoint.argtypes = [wintypes.POINT]
+user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetAncestor.restype = wintypes.HWND
+user32.GetForegroundWindow.restype = wintypes.HWND
+SHELL = ('Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd')
+
+
+class MONITORINFO(ctypes.Structure):
+    _fields_ = [('cbSize', wintypes.DWORD), ('rcMonitor', wintypes.RECT),
+                ('rcWork', wintypes.RECT), ('dwFlags', wintypes.DWORD)]
+
+
+def win_pid(h):
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+    return pid.value
+
+
+def class_name(h):
+    buf = ctypes.create_unicode_buffer(256)
+    user32.GetClassNameW(h, buf, 256)
+    return buf.value
+
+
+# ---------- 모니터 (논리 좌표 = Qt 좌표) ----------
+class Screens:
+    def __init__(self):
+        self.refresh()
+
+    def refresh(self):
+        self.list = []
+        for s in QGuiApplication.screens():
+            g, a, r = s.geometry(), s.availableGeometry(), s.devicePixelRatio()
+            self.list.append({'g': (g.left(), g.top(), g.right() + 1, g.bottom() + 1),
+                              'a': (a.left(), a.top(), a.right() + 1, a.bottom() + 1), 'dpr': r})
+        self.primary = QGuiApplication.primaryScreen().availableGeometry()
+
+    def at(self, x, y):
+        for s in self.list:
+            l, t, r, b = s['g']
+            if l <= x < r and t <= y < b:
+                return s
+        return None
+
+    def for_x(self, x, y):
+        """x 위치의 모니터 (세로로 여러 개면 y와 가까운 것)"""
+        best, bd = None, 1e9
+        for s in self.list:
+            l, t, r, b = s['g']
+            if l <= x < r:
+                d = 0 if t <= y < b else min(abs(y - t), abs(y - b))
+                if d < bd:
+                    best, bd = s, d
+        return best
+
+    def nearest(self, x, y):
+        s = self.at(x, y) or self.for_x(x, y)
+        if s:
+            return s
+        return min(self.list, key=lambda s: abs((s['g'][0] + s['g'][2]) / 2 - x) + abs((s['g'][1] + s['g'][3]) / 2 - y))
+
+    # 윈도우 API(물리 픽셀) ↔ Qt(논리) : Qt는 모니터 왼쪽 위 점은 그대로 두고 크기만 배율로 나눈다
+    def to_log(self, xp, yp):
+        for s in self.list:
+            l, t, r, b = s['g']; d = s['dpr']
+            if l <= xp < l + (r - l) * d and t <= yp < t + (b - t) * d:
+                return l + (xp - l) / d, t + (yp - t) / d
+        d = self.list[0]['dpr'] if self.list else 1
+        return xp / d, yp / d
+
+    def to_phys(self, x, y):
+        s = self.at(x, y) or self.nearest(x, y)
+        l, t = s['g'][0], s['g'][1]; d = s['dpr']
+        return l + (x - l) * d, t + (y - t) * d
+
+
+SCR = None
+
+
+def frame_rect(h):
+    r = wintypes.RECT()
+    if dwmapi.DwmGetWindowAttribute(h, 9, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+        user32.GetWindowRect(h, ctypes.byref(r))
+    l, t = SCR.to_log(r.left, r.top)
+    rr, b = SCR.to_log(r.right - 1, r.bottom - 1)
+    return l, t, rr + 1, b + 1
+
+
+def window_alive(h):
+    return bool(user32.IsWindow(h) and user32.IsWindowVisible(h) and not user32.IsIconic(h))
+
+
+def top_windows():
+    out = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(h, _):
+        if not user32.IsWindowVisible(h) or user32.IsIconic(h):
+            return True
+        if user32.GetWindowLongW(h, -20) & 0x80:
+            return True
+        if user32.GetWindowTextLengthW(h) == 0 or win_pid(h) == MY_PID or class_name(h) in SHELL:
+            return True
+        cloaked = ctypes.c_int(0)
+        dwmapi.DwmGetWindowAttribute(h, 14, ctypes.byref(cloaked), 4)
+        if cloaked.value:
+            return True
+        l, t, r, b = frame_rect(h)
+        if r - l > 150 and b - t > 80:
+            out.append((h, l, t, r, b))
+        return True
+    user32.EnumWindows(cb, 0)
+    return out
+
+
+def visible_at(h, x, y):
+    xp, yp = SCR.to_phys(x, y)
+    w = user32.WindowFromPoint(wintypes.POINT(int(xp), int(yp)))
+    if not w:
+        return False
+    root = user32.GetAncestor(w, 2)
+    return root == h or win_pid(root) == MY_PID
+
+
+def fullscreen_rect():
+    """맨 앞 창이 전체화면이면 그 모니터 영역(논리)"""
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd or win_pid(hwnd) == MY_PID or class_name(hwnd) in SHELL:
+        return None
+    r = wintypes.RECT()
+    user32.GetWindowRect(hwnd, ctypes.byref(r))
+    mon = user32.MonitorFromWindow(hwnd, 2)
+    mi = MONITORINFO(); mi.cbSize = ctypes.sizeof(MONITORINFO)
+    user32.GetMonitorInfoW(mon, ctypes.byref(mi))
+    m = mi.rcMonitor
+    if r.left <= m.left and r.top <= m.top and r.right >= m.right and r.bottom >= m.bottom:
+        l, t = SCR.to_log(m.left, m.top)
+        rr, b = SCR.to_log(m.right - 1, m.bottom - 1)
+        return l, t, rr + 1, b + 1
+    return None
+
+
+# ---------- 강아지 ----------
+class Dog:
+    def __init__(self, kind, x, floor, ctrl):
+        self.kind, self.ctrl = kind, ctrl          # kind = 자리(설정 칸) 이름, 그림은 cfg['char']
+        self.load_char(self.cfg.get('char', kind))
+        self.trick, self.trick_t = None, 0.0
+        self.side = 1                              # 붙은 벽: 1 오른쪽, -1 왼쪽
+        self.climb_t = 0.0
+        self.armed = True                          # False면 마우스가 한 번 멀어질 때까지 안 놀람(막 붙인 직후)
+        self.px, self.py = x, floor - 30
+        self.vx = self.vy = 0.0
+        self.mode = 'ground'
+        self.gentle = False
+        self.angle = self.spin = 0.0
+        self.squash = 1.0
+        self.impact = 0.0
+        self.perch = None
+        self.perch_r = 0
+        self.perch_time = 0.0
+        self.dir = random.choice([-1, 1])
+        self.pose = 'sit'
+        self.queue = []
+        self.lock = 0.0
+        self.speed = 0
+        self.fps = 8
+        self.t = random.random() * 10
+        self.think = 0.0
+        self.puff = 1.0
+        self.sweat = False
+        self.want = 'sit'
+        self.hist = deque(maxlen=8)
+        self.swing = 0.0
+        self.hover = False
+        self.bubble, self.bubble_t = '', 0.0
+        self.fs_hidden = False
+
+    def load_char(self, char):
+        if char not in chars():
+            char = self.kind if self.kind in chars() else chars()[0]
+        self.char = char
+        d = os.path.join(RES, 'sprites', char)
+        info = json.load(open(os.path.join(d, 'info.json')))
+        self.unit = info['unit']
+        self.meta = info['frames']
+        self.walk = info.get('walk', [0, 1, 2, 3])
+        self.climb_f = info.get('climb')          # 벽 타기 프레임 (옛 sprites엔 없음 → 안 탐)
+        self.ceil_f = info.get('ceil')
+        self.para_f, self.super_f = info.get('para'), info.get('super')
+        self.hero = info.get('hero')               # 캐릭터마다 그림 수가 달라 번호도 따로
+        self.imgs = [QImage(os.path.join(d, f'{i:02d}.png')) for i in range(len(self.meta))]
+        self.cache = {}
+        if getattr(self, 'mode', 'ground') in ('wall', 'ceil') and not self.climb_f:
+            self.drop()
+
+    @property
+    def cfg(self):
+        return self.ctrl.s['dogs'][self.kind]
+
+    @property
+    def size(self):
+        return int(self.cfg['size'])
+
+    @property
+    def metric(self):
+        return self.cfg['metric']
+
+    def label(self, st):
+        t = st.text(self.metric)
+        n = self.cfg.get('name', '').strip()
+        return f'{n} · {t}' if n else t
+
+    def go(self, want):
+        if self.lock > 0:
+            return
+        if want == self.want and (self.queue or self.pose == want):
+            return
+        self.want = want
+        cur = self.queue[-1][0] if self.queue else self.pose
+        q = []
+        if cur in ('sleep', 'lie') and want not in ('sleep', 'lie'):
+            q.append(('stretch', 0.9))
+        elif cur in MOVING and want == 'lie':
+            q.append(('sit', 0.7))
+        elif cur in MOVING and want == 'sleep':
+            q += [('sit', 0.8), ('lie', 1.2)]
+        elif cur == 'sit' and want == 'sleep':
+            q.append(('lie', 1.2))
+        q.append((want, None))
+        self.queue = q
+
+    def brain(self, st):
+        act = self.ctrl.s.get('activity', 'normal')
+        shift = {'calm': 10, 'normal': 0, 'lively': -10}[act]
+        sp = {'calm': 0.7, 'normal': 1.0, 'lively': 1.3}[act]
+        sitp = {'calm': 0.15, 'normal': 0.0, 'lively': -0.1}[act]
+        r = random.random()
+        self.sweat = False
+        m = self.metric
+        self.puff = 1.0
+        if m in ('cpu', 'disk', 'net'):
+            c = st.busy(m)
+            if c < 15 + shift:
+                self.go('sleep')
+            elif c < 40 + shift:
+                self.go('sit' if r < 0.2 + sitp else 'walk'); self.speed, self.fps = 22 * sp, 9
+            elif c < 70 + shift:
+                if r < (c - 40 - shift) / 30:
+                    self.go('run'); self.speed, self.fps = 60 * sp, 11
+                else:
+                    self.go('walk'); self.speed, self.fps = 30 * sp, 11
+            elif c < 90 + shift / 2:
+                self.go('run'); self.speed, self.fps = 80 * sp, 13
+            else:
+                self.go('run'); self.speed, self.fps = 120 * sp, 17; self.sweat = True
+        elif m == 'mem':
+            v = st.mem
+            self.puff = 1.0 + max(0.0, min(1.0, (v - 30) / 55)) * 0.3
+            if v >= 85:
+                self.go('lie')
+            elif v >= 60:
+                slow = (v - 60) / 25
+                self.go('sit' if r < 0.25 + slow * 0.3 + sitp else 'walk')
+                self.speed, self.fps = (26 - slow * 14) * sp, 10 - slow * 4
+            else:
+                self.go('sit' if r < 0.15 + sitp else ('run' if r > 0.9 - sitp else 'walk'))
+                self.speed, self.fps = (55 * sp, 11) if self.want == 'run' else (28 * sp, 10)
+        else:  # bat
+            b = st.bat
+            if b is None:
+                self.go('sit' if r < 0.2 + sitp else 'walk'); self.speed, self.fps = 24 * sp, 9
+                return
+            if st.plug and b < 100:
+                self.go('sit')
+            elif b < 10:
+                self.go('sleep')
+            elif b < 20:
+                self.go('lie')
+            elif b < 50:
+                self.go('sit' if r < 0.3 + sitp else 'walk'); self.speed, self.fps = 18 * sp, 8
+            else:
+                if r < 0.15 + sitp:
+                    self.go('sit')
+                elif r < 0.45:
+                    self.go('run'); self.speed, self.fps = 55 * sp, 11
+                else:
+                    self.go('walk'); self.speed, self.fps = 28 * sp, 10
+
+    def frame(self):
+        if self.mode == 'held':
+            return HANG[int(self.t * (10 if abs(self.swing) > 6 else 3)) % 2]
+        if self.mode == 'fly':
+            if self.trick == 'para':
+                return self.para_f[0 if math.sin(self.trick_t * 2.5) < 0 else 1]
+            if self.trick == 'super':
+                return self.super_f
+            return STILL['fly']
+        if self.mode == 'wall':
+            return self.climb_f[int(self.t * 6) % len(self.climb_f)]
+        if self.mode == 'ceil':
+            return self.ceil_f[int(self.t * 4) % len(self.ceil_f)]
+        if self.pose == 'walk':
+            return self.walk[int(self.t * self.fps) % len(self.walk)]
+        if self.pose == 'run':
+            return RUN[int(self.t * self.fps) % 4]
+        if self.pose == 'shake':
+            return SHAKE[int(self.t * 12) % 2]
+        if self.pose == 'hero':
+            return self.hero
+        return STILL[self.pose]
+
+    def scale(self, size):
+        return size / self.unit
+
+    def dims(self):
+        m = self.meta[self.frame()]
+        s = self.scale(self.size)
+        return m['w'] * s * self.puff, m['h'] * s * (1 + (self.puff - 1) * 0.6)
+
+    def pixmap(self, size, dpr, frame=None, direction=None):
+        f = self.frame() if frame is None else frame
+        d = self.dir if direction is None else direction
+        puff = round(self.puff * 20) / 20
+        key = (f, d, size, puff, dpr)
+        pm = self.cache.get(key)
+        if pm is None:
+            img = self.imgs[f]
+            if d < 0:
+                img = img.transformed(QTransform().scale(-1, 1))
+            s = self.scale(size) * dpr
+            img = img.scaled(max(1, round(img.width() * s * puff)),
+                             max(1, round(img.height() * s * (1 + (puff - 1) * 0.6))),
+                             Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+            pm = QPixmap.fromImage(img)
+            pm.setDevicePixelRatio(dpr)
+            if len(self.cache) > 600:
+                self.cache.clear()
+            self.cache[key] = pm
+        return pm
+
+    def land(self, perch):
+        hero = self.trick == 'super' and self.hero is not None
+        self.trick = None
+        self.mode = 'ground'
+        self.angle = 0.0
+        self.vx = self.vy = 0.0
+        self.perch = perch
+        self.perch_time = 0.0
+        self.squash = 0.7
+        if self.impact > 1100 and not self.gentle:
+            self.queue = [('dizzy', 2.2), ('shake', 0.8), ('sit', None)]
+            self.lock = 3.0
+        elif hero:
+            self.queue = [('hero', 0.9), ('sit', None)]     # 슈퍼맨 착지
+            self.lock = 0.9
+        else:
+            self.queue = [('shake', 0.5), ('sit', None)]
+            self.lock = 0.5
+        self.want = 'sit'
+        self.think = self.lock + 0.3
+
+    def drop(self, vx=0.0, vy=0.0, trick=None):
+        self.trick, self.trick_t = trick, 0.0
+        self.perch = None
+        self.mode = 'fly'
+        self.vx, self.vy = vx, vy
+        self.gentle = True
+        self.impact = 0.0
+        self.spin = 0.0
+        if trick == 'flip':
+            self.spin = (1 if vx >= 0 else -1) * 620
+
+
+# ---------- 강아지 한 마리의 창 ----------
+class DogWin(QWidget):
+    def __init__(self, ctrl, dog):
+        super().__init__(None, Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool |
+                         Qt.WindowDoesNotAcceptFocus)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.ctrl, self.dog = ctrl, dog
+        self.setCursor(Qt.OpenHandCursor)
+        self.resize_for()
+
+    def resize_for(self):
+        size = self.dog.size
+        self.S = int(size * 2.4)                   # 낙하산까지 들어가게
+        self.fpx = max(9, round(10 * (0.6 + 0.4 * size / 60)))
+        self.L = self.fpx + 12
+        self.B = self.fpx + 16
+        self.W = max(self.S, int(self.fpx * 13))
+        self.resize(self.W, self.B + self.L + self.S)
+
+    def place(self):
+        x = round(self.dog.px - self.W / 2)
+        y = round(self.dog.py - self.B - self.L - self.S / 2)
+        if (x, y) != (self.x(), self.y()):
+            self.move(x, y)
+
+    def enterEvent(self, e):
+        self.dog.hover = True
+
+    def leaveEvent(self, e):
+        self.dog.hover = False
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.LeftButton:
+            return
+        d = self.dog
+        d.mode = 'held'
+        d.trick = None
+        d.perch = None
+        d.queue = []; d.lock = 0
+        d.hist.clear()
+        g = e.globalPosition()
+        d.hist.append((time.perf_counter(), g.x(), g.y()))
+        self.setCursor(Qt.ClosedHandCursor)
+
+    def contextMenuEvent(self, e):
+        # 펫을 오른쪽 클릭하면 그림으로 캐릭터 바꾸기 + 설정·사용법
+        from settings_ui import CharGrid, FONT_M, FONT_B
+        c = self.ctrl
+        m = QMenu()
+        m.setStyleSheet(f"QMenu {{ background: #FFF9F2; border: 1px solid #F0E2D0; border-radius: 12px; padding: 8px; }}"
+                        f"QMenu::item {{ font-family: '{FONT_M}'; font-size: 13px; color: #4A3B2C; padding: 6px 14px; border-radius: 8px; }}"
+                        f"QMenu::item:selected {{ background: #FFE7C9; }}"
+                        f"QMenu::separator {{ height: 1px; background: #F0E2D0; margin: 6px 4px; }}")
+        head = QLabel('  캐릭터 바꾸기'); head.setStyleSheet(f"font-family: '{FONT_B}'; font-size: 13px; color: #3A2A1A; padding: 2px 0 6px 0;")
+        ha = QWidgetAction(m); ha.setDefaultWidget(head); m.addAction(ha)
+        def pick(k):
+            m.close(); c.set_char(self.dog, k)
+        grid = CharGrid(chars(), KIND_NAME, pick, cols=3, icon=44)
+        grid.set_current(self.dog.char)
+        ga = QWidgetAction(m); ga.setDefaultWidget(grid); m.addAction(ga)
+        m.addSeparator()
+        m.addAction('⚙️ 설정 열기', c.open_settings)
+        m.addAction('📖 사용법', c.open_help)
+        m.exec(e.globalPos())
+
+    def mouseMoveEvent(self, e):
+        d = self.dog
+        if d.mode == 'held':
+            g = e.globalPosition()
+            d.hist.append((time.perf_counter(), g.x(), g.y()))
+
+    def mouseReleaseEvent(self, e):
+        d = self.dog
+        if d.mode != 'held':
+            return
+        self.setCursor(Qt.OpenHandCursor)
+        now = time.perf_counter()
+        pts = [p for p in d.hist if now - p[0] < 0.12]
+        vx = vy = 0.0
+        if len(pts) >= 2 and pts[-1][0] - pts[0][0] > 0.005:
+            dt = pts[-1][0] - pts[0][0]
+            vx = (pts[-1][1] - pts[0][1]) / dt
+            vy = (pts[-1][2] - pts[0][2]) / dt
+        sp = math.hypot(vx, vy)
+        if sp > 3500:
+            vx, vy = vx / sp * 3500, vy / sp * 3500
+        d.gentle = sp < 250
+        d.vx, d.vy = (0.0, 0.0) if d.gentle else (vx, vy)
+        d.spin = 0.0 if d.gentle else max(-900, min(900, vx * 0.45))
+        if abs(vx) > 50:
+            d.dir = 1 if vx > 0 else -1
+        d.impact = 0.0
+        d.mode = 'fly'
+        if d.gentle:
+            self.ctrl.place_stick(d)
+
+    def paintEvent(self, e):
+        d = self.dog
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        dpr = self.devicePixelRatioF()
+        pm = d.pixmap(d.size, dpr)
+        w, h = pm.width() / dpr, pm.height() / dpr
+        cx, cy = self.W / 2, self.B + self.L + self.S / 2
+        if d.mode == 'held':
+            p.translate(cx, cy - h / 2); p.rotate(d.angle)
+            p.drawPixmap(QPointF(-w / 2, 0), pm)
+        elif d.mode in ('fly',) + CLIMBING:
+            p.translate(cx, cy); p.rotate(d.angle if d.mode == 'fly' else 0)
+            p.drawPixmap(QPointF(-w / 2, -h / 2), pm)
+        else:
+            p.translate(cx, cy + h / 2)
+            sq = d.squash
+            p.scale(1 + (1 - sq) * 0.6, sq)
+            p.drawPixmap(QPointF(-w / 2, -h), pm)
+        p.resetTransform()
+        top = cy - h / 2
+        font = QFont('Gmarket Sans TTF Medium'); font.setPixelSize(self.fpx)
+        p.setFont(font)
+        fm = QFontMetricsF(font)
+        if d.mode == 'ground':
+            if d.sweat and d.pose == 'run':
+                f2 = QFont(font); f2.setPixelSize(int(self.fpx * 1.3)); p.setFont(f2)
+                p.drawText(QPointF(cx + d.dir * w * 0.2, top + self.fpx * 1.2), '💦')
+                p.setFont(font)
+            if d.pose == 'sleep':
+                p.setPen(QColor(90, 110, 160))
+                p.drawText(QPointF(cx + w * 0.2, top - 2), 'z' * (1 + int(d.t * 1.5) % 3))
+            if d.pose == 'dizzy':
+                f3 = QFont(font); f3.setPixelSize(max(8, int(self.fpx * 0.9))); p.setFont(f3)
+                for i in range(3):
+                    a = d.t * 5 + i * 2.094
+                    p.drawText(QPointF(cx + math.cos(a) * w * 0.28 - 5, top + 6 + math.sin(a) * 4), '⭐')
+                p.setFont(font)
+        # 이름표
+        mode = self.ctrl.s.get('label', 'always')
+        show_label = mode == 'always' or (mode == 'hover' and (d.hover or d.mode == 'held'))
+        ly = max(self.B, top - (self.fpx + 6) - 3) if d.mode in ('ground', 'wall') else self.B
+        if d.mode == 'ceil':                                   # 천장에선 위가 화면 밖이라 이름표를 아래에
+            ly = min(cy + h / 2 + 3, self.height() - self.fpx - 7)
+        if show_label:
+            text = d.label(self.ctrl.stats)
+            tw = fm.horizontalAdvance(text) + self.fpx
+            th = self.fpx + 6
+            r = QRectF(cx - tw / 2, ly, tw, th)
+            path = QPainterPath(); path.addRoundedRect(r, th / 2, th / 2)
+            p.fillPath(path, QColor(255, 255, 255, 225))
+            p.setPen(QColor(0, 0, 0, 40)); p.drawPath(path)
+            p.setPen(QColor(50, 50, 60))
+            p.drawText(r, Qt.AlignCenter, text)
+        # 경고 말풍선
+        if d.bubble and d.bubble_t > 0:
+            fb = QFont('Gmarket Sans TTF Bold'); fb.setPixelSize(self.fpx + 1); p.setFont(fb)
+            fmb = QFontMetricsF(fb)
+            tw = fmb.horizontalAdvance(d.bubble) + self.fpx * 1.2
+            th = self.fpx + 9
+            by = (ly - th - 6) if show_label else (ly - th + self.fpx)
+            by = max(1, by)
+            r = QRectF(cx - tw / 2, by, tw, th)
+            path = QPainterPath(); path.addRoundedRect(r, 8, 8)
+            tail = QPainterPath(); tail.moveTo(cx - 5, r.bottom() - 1); tail.lineTo(cx + 5, r.bottom() - 1); tail.lineTo(cx, r.bottom() + 6)
+            bump = 1 + 0.08 * max(0.0, math.sin(min(1.0, (5 - d.bubble_t) * 3) * math.pi))
+            p.save(); p.translate(cx, by + th / 2); p.scale(bump, bump); p.translate(-cx, -(by + th / 2))
+            p.fillPath(path, QColor(255, 236, 120)); p.fillPath(tail, QColor(255, 236, 120))
+            p.setPen(QColor(150, 110, 0)); p.drawPath(path)
+            p.setPen(QColor(90, 60, 0)); p.drawText(r, Qt.AlignCenter, d.bubble)
+            p.restore()
+        p.end()
+
+
+# ---------- 전체 관리 ----------
+class Ctrl:
+    def __init__(self, settings):
+        global SCR
+        self.s = settings
+        SCR = Screens()
+        self.stats = Stats()
+        a = SCR.primary
+        floor = a.bottom() + 1
+        xs = [0.25, 0.5, 0.7]
+        self.dogs = [Dog(k, a.left() + a.width() * x, floor, self) for k, x in zip(KINDS, xs)]
+        self.wins = [DogWin(self, d) for d in self.dogs]
+        self.wlist, self.wlist_t = [], 0.0
+        self.perch_check = 0.0
+        self.user_hidden = False
+        self.alert_hot = {}           # metric -> 넘은 지 몇 초
+        self.alert_last = {}          # metric -> 마지막 알림 시각
+        self.last = time.perf_counter()
+        for d in self.dogs:
+            d.py = floor - d.dims()[1] / 2
+        for w in self.wins:
+            w.place()
+        self.apply_visibility()
+        for s in QGuiApplication.screens():
+            pass
+        app = QGuiApplication.instance()
+        app.screenAdded.connect(lambda *_: SCR.refresh())
+        app.screenRemoved.connect(lambda *_: self.screens_changed())
+        self.tick = QTimer(); self.tick.timeout.connect(self.step); self.tick.start(33)
+        self.slow = QTimer(); self.slow.timeout.connect(self.every_second); self.slow.start(1000)
+
+    def screens_changed(self):
+        SCR.refresh()
+        for d in self.dogs:                     # 사라진 모니터에 있던 강아지는 주 모니터로
+            if not SCR.at(d.px, d.py):
+                a = SCR.primary
+                d.px = a.left() + a.width() * random.uniform(0.2, 0.8)
+                d.py = a.top() + 50
+                d.drop()
+
+    def resize_all(self):
+        for w in self.wins:
+            w.resize_for()
+
+    def apply_visibility(self):
+        for d, w in zip(self.dogs, self.wins):
+            vis = d.cfg['show'] and not self.user_hidden and not d.fs_hidden
+            if vis != w.isVisible():
+                w.setVisible(vis)
+
+    def call_all(self):
+        for d in self.dogs:
+            if (d.mode == 'ground' and d.perch) or d.mode in CLIMBING:
+                d.drop()
+
+    def every_second(self):
+        st = self.stats
+        st.read()
+        fs = fullscreen_rect() if self.s.get('hide_fullscreen', True) else None
+        for d in self.dogs:
+            d.fs_hidden = bool(fs and fs[0] <= d.px < fs[2] and fs[1] <= d.py < fs[3])
+        self.apply_visibility()
+        for w in self.wins:
+            if w.isVisible():
+                user32.SetWindowPos(int(w.winId()), -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+        self.check_alerts()
+        if tray:
+            bat = '없음' if st.bat is None else f'{st.bat:.0f}%' + (' 충전 중' if st.plug else '')
+            tray.setToolTip(f'CPU {st.cpu_now:.0f}%  메모리 {st.mem:.0f}%  배터리 {bat}')
+
+    def check_alerts(self):
+        st, A = self.stats, self.s['alerts']
+        now = time.time()
+        cond = {
+            'cpu': A['cpu']['on'] and st.cpu_now >= A['cpu']['value'],
+            'mem': A['mem']['on'] and st.mem >= A['mem']['value'],
+            'bat': A['bat']['on'] and st.bat is not None and not st.plug and st.bat <= A['bat']['value'],
+        }
+        text = {'cpu': f'멍! CPU {st.cpu_now:.0f}%', 'mem': f'멍! 메모리 {st.mem:.0f}%',
+                'bat': f'낑… 배터리 {st.bat if st.bat is not None else 0:.0f}%'}
+        need = {'cpu': 8, 'mem': 5, 'bat': 1}                     # 이만큼 계속 넘어야 알림
+        for m, on in cond.items():
+            self.alert_hot[m] = self.alert_hot.get(m, 0) + 1 if on else 0
+            if self.alert_hot[m] >= need[m] and now - self.alert_last.get(m, 0) > 300:
+                dogs = [d for d in self.dogs if d.metric == m and d.cfg['show']]
+                if dogs:
+                    self.alert_last[m] = now
+                    for d in dogs:
+                        d.bubble, d.bubble_t = text[m], 5.0
+
+    def windows(self):
+        now = time.perf_counter()
+        if now - self.wlist_t > 0.15:
+            self.wlist, self.wlist_t = top_windows(), now
+        return self.wlist
+
+    # --- 매 프레임 ---
+    def step(self):
+        now = time.perf_counter()
+        dt = min(0.05, now - self.last); self.last = now
+        if self.user_hidden:
+            return
+        self.perch_check -= dt
+        check_perch = self.perch_check <= 0
+        if check_perch:
+            self.perch_check = 0.3
+        cross = self.s.get('cross_monitor', True)
+        for d in self.dogs:
+            d.t += dt
+            d.squash += (1 - d.squash) * min(1.0, dt * 9)
+            if d.bubble_t > 0:
+                d.bubble_t -= dt
+            w, h = d.dims()
+            if d.mode == 'held':
+                c = QCursor.pos()
+                old = d.px
+                d.px, d.py = c.x(), c.y() + h / 2 - 4
+                vx = (d.px - old) / max(dt, 1e-3)
+                d.swing += (max(-30, min(30, -vx * 0.03)) - d.swing) * min(1.0, dt * 8)
+                d.angle = d.swing
+                continue
+            if d.mode == 'fly':
+                self.fly(d, dt, w, h, cross)
+                continue
+            if d.mode in CLIMBING:
+                self.climb(d, dt, w, h)
+                continue
+            self.ground(d, dt, check_perch, cross)
+        g = [d for d in self.dogs if d.mode == 'ground' and d.cfg['show']]
+        for i in range(len(g)):
+            for j in range(i + 1, len(g)):
+                a, b = g[i], g[j]
+                same = (a.perch is None and b.perch is None) or (a.perch and b.perch and a.perch[0] == b.perch[0])
+                if not same or abs(a.py - b.py) > 40:
+                    continue
+                if abs(a.px - b.px) < 20 * (a.size + b.size) / 60:
+                    left, right = (a, b) if a.px < b.px else (b, a)
+                    if left.dir == 1 and left.pose in MOVING:
+                        left.dir = -1
+                    if right.dir == -1 and right.pose in MOVING:
+                        right.dir = 1
+        mode = self.s.get('label', 'always')
+        for w in self.wins:
+            if not w.isVisible():
+                continue
+            d = w.dog
+            w.place()
+            key = (d.frame(), d.dir, d.mode, round(d.angle), round(d.squash, 2), d.pose, d.sweat,
+                   d.label(self.stats) if mode != 'hidden' else '', d.hover, d.bubble if d.bubble_t > 0 else '',
+                   int(d.t * 6) if d.pose in ('sleep', 'dizzy') or d.bubble_t > 0 else 0, round(d.puff, 2), d.size, mode)
+            if key != getattr(w, '_key', None):        # 바뀐 게 있을 때만 다시 그림
+                w._key = key
+                w.update()
+
+    def ground(self, d, dt, check_perch, cross):
+        if d.lock > 0:
+            d.lock -= dt
+        d.think -= dt
+        if d.think <= 0:
+            d.think = 2.0 + random.random()
+            d.brain(self.stats)
+        if d.queue:
+            pose, left = d.queue[0]
+            d.pose = pose
+            if left is not None:
+                left -= dt
+                if left <= 0:
+                    d.queue.pop(0)
+                else:
+                    d.queue[0] = (pose, left)
+            else:
+                d.queue.pop(0)
+        w, h = d.dims()
+        scr = SCR.nearest(d.px, d.py)
+        sl, st_, sr, sb = scr['a']
+        floor, lo, hi = sb, sl + w / 2, sr - w / 2
+        if d.perch:
+            if not self.s.get('perch', True):
+                d.drop(); return
+            hw, pl, pt = d.perch
+            if check_perch:
+                ok = window_alive(hw)
+                if ok:
+                    l, t, r, b = frame_rect(hw)
+                    d.px += l - pl
+                    d.perch = (hw, l, t)
+                    d.perch_r = r
+                    top_s = SCR.nearest(d.px, t)['g'][1]
+                    ok = t - h > top_s - 5 and visible_at(hw, d.px, t + 4)
+                if not ok:
+                    d.drop(); return
+            hw, pl, pt = d.perch
+            floor, lo, hi = pt, pl + w / 2, d.perch_r - w / 2
+            d.perch_time += dt
+        if d.pose in MOVING:
+            d.px += d.dir * d.speed * (d.size / 60) * dt
+            if d.px < lo or d.px > hi:
+                edge = lo if d.px < lo else hi
+                if d.perch:
+                    if random.random() < 0.35:
+                        d.drop(d.dir * 160, -380); return
+                    d.px = max(lo, min(hi, d.px)); d.dir *= -1
+                else:
+                    nxt = self.neighbor(scr, d.dir, floor) if cross else None
+                    if nxt is None:
+                        d.px = max(lo, min(hi, d.px))
+                        if self.can_climb(d):
+                            self.start_climb(d, scr, w); return
+                        d.dir *= -1
+                    else:
+                        nf = nxt['a'][3]
+                        if abs(nf - floor) > 3:              # 바닥 높이가 다르면 폴짝
+                            up = max(0.0, floor - nf)
+                            d.drop(d.dir * 230, -(math.sqrt(2 * GRAVITY * (up + h * 0.6)) + 120))
+                            return
+                        # 같은 높이면 그냥 걸어서 넘어감
+            elif random.random() < dt * 0.04:
+                d.dir *= -1
+        if d.perch and d.perch_time > 90 + hash(d.kind) % 60 and d.lock <= 0 and random.random() < dt * 0.05:
+            d.drop(d.dir * 150, -350); return
+        d.py = floor - h / 2
+
+    def neighbor(self, scr, direction, floor):
+        """걷는 방향 옆에 붙은 모니터"""
+        l, t, r, b = scr['g']
+        x = r + 2 if direction > 0 else l - 3
+        best = None
+        for s in SCR.list:
+            if s is scr:
+                continue
+            sl, st_, sr, sb = s['g']
+            if sl <= x < sr and st_ < b and sb > t:
+                if best is None or abs(s['a'][3] - floor) < abs(best['a'][3] - floor):
+                    best = s
+        return best
+
+    def fly(self, d, dt, w, h, cross):
+        prev_x, prev_y = d.px, d.py
+        prev_bottom = d.py + h / 2
+        d.vy += GRAVITY * dt
+        if d.trick:
+            d.trick_t += dt
+            if d.trick == 'para' and d.trick_t > 0.3:          # 낙하산 펴짐: 천천히, 살랑살랑
+                d.vy = min(d.vy, 85 * d.size / 60)
+                d.vx = math.sin(d.trick_t * 2.5) * 35
+                d.angle = math.sin(d.trick_t * 2.5) * 9
+            elif d.trick == 'super':                           # 비스듬히 날아 내려옴
+                d.vy = 300 * d.size / 60
+                d.angle = 0
+        if d.gentle:
+            d.vy = min(d.vy, 650)
+        d.px += d.vx * dt
+        d.py += d.vy * dt
+        d.angle += d.spin * dt
+        home = SCR.nearest(prev_x, prev_y)
+        # 벽: 모니터 밖으로 나가면 튕김 (넘나들기 끄면 지금 모니터가 벽)
+        inside = SCR.at(d.px, d.py) if cross else (home if SCR.at(d.px, d.py) is home else None)
+        if inside is None:
+            ok_x = (SCR.at(d.px, prev_y) if cross else (home if SCR.at(d.px, prev_y) is home else None))
+            ok_y = (SCR.at(prev_x, d.py) if cross else (home if SCR.at(prev_x, d.py) is home else None))
+            if ok_y is not None and ok_x is None:
+                if cross and d.vy < 0 and SCR.for_x(d.px, d.py) is not None:
+                    d.px = prev_x                    # 옆 모니터가 더 높으면 벽을 타고 올라가 넘어감
+                elif d.gentle or not self.stick(d, 'wall', 1 if d.vx > 0 else -1, abs(d.vx)):
+                    d.px, d.vx, d.spin = prev_x, -d.vx * 0.6, -d.spin * 0.6
+                else:
+                    return
+            elif ok_x is not None and ok_y is None:
+                d.py, d.vy = prev_y, abs(d.vy) * 0.4 if d.vy < 0 else -abs(d.vy) * 0.3
+            else:
+                d.px, d.py = prev_x, prev_y
+                d.vx, d.vy = -d.vx * 0.6, abs(d.vy) * 0.4 if d.vy < 0 else 0
+        scr = SCR.nearest(d.px, d.py)
+        l, t, r, b = scr['g']
+        rad = max(w, h) / 2
+        if not cross or not self.neighbor_at(scr, -1, d.py):
+            if d.px - rad < l:
+                if cross and d.vy < 0 and SCR.for_x(l - 3, d.py) is not None:
+                    d.px = l + rad                   # 옆 모니터가 더 높음: 올라가는 중이면 벽에 붙어 계속 올라감
+                elif not d.gentle and self.stick(d, 'wall', -1, abs(d.vx)):
+                    return
+                else:
+                    d.px, d.vx, d.spin = l + rad, abs(d.vx) * 0.6, -d.spin * 0.6
+        if not cross or not self.neighbor_at(scr, 1, d.py):
+            if d.px + rad > r:
+                if cross and d.vy < 0 and SCR.for_x(r + 2, d.py) is not None:
+                    d.px = r - rad
+                elif not d.gentle and self.stick(d, 'wall', 1, abs(d.vx)):
+                    return
+                else:
+                    d.px, d.vx, d.spin = r - rad, -abs(d.vx) * 0.6, -d.spin * 0.6
+        if d.py - h / 2 < t and not SCR.at(d.px, t - 5):
+            if not d.gentle and self.stick(d, 'ceil', d.dir, abs(d.vy)):   # 스스로 떨어질 땐(gentle) 안 붙음
+                return
+            d.py, d.vy = t + h / 2, abs(d.vy) * 0.4
+        if abs(d.vx) > 30 and d.trick != 'para':              # 낙하산은 좌우로 흔들려도 방향 그대로
+            d.dir = 1 if d.vx > 0 else -1
+        bottom = d.py + h / 2
+        if d.vy <= 0:
+            return
+        floor, perch = scr['a'][3], None
+        if self.s.get('perch', True):
+            for hw, wl, wt, wr, wb in self.windows():
+                if prev_bottom <= wt + 2 and bottom >= wt and wl + 10 <= d.px <= wr - 10:
+                    top_s = SCR.nearest(d.px, wt)['g'][1]
+                    if wt - h > top_s - 5 and wt < floor and visible_at(hw, d.px, wt + 4):
+                        floor, perch = wt, (hw, wl, wt)
+                        d.perch_r = wr
+        if bottom < floor:
+            return
+        d.impact = max(d.impact, d.vy)
+        if d.vy > 700 and not d.gentle:
+            d.vy = -d.vy * 0.35
+            d.vx *= 0.6
+            d.spin *= 0.4
+            d.angle = 0
+            d.squash = 0.65
+            d.py = floor - h / 2
+            return
+        d.py = floor - h / 2
+        d.land(perch)
+
+    # --- 벽 · 천장 ---
+    def can_climb(self, d):
+        if self.s.get('climb', 'all') == 'off' or not d.climb_f or d.lock > 0:
+            return False
+        p = {'calm': 0.25, 'normal': 0.45, 'lively': 0.65}[self.s.get('activity', 'normal')]
+        return random.random() < p
+
+    def start_climb(self, d, scr, w):
+        d.mode, d.side, d.dir = 'wall', d.dir, d.dir
+        d.queue, d.pose, d.climb_t, d.armed = [], 'walk', 0.0, True
+        w2, h2 = d.dims()
+        sl, st_, sr, sb = scr['a']
+        d.px = sr - w2 / 2 if d.side > 0 else sl + w2 / 2
+        d.py = sb - h2 / 2
+
+    STICK_MAX = 1400            # 이보다 세게 부딪히면 붙지 않고 튕김
+
+    def stick(self, d, where, side, speed):
+        """던진 강아지가 벽·천장에 닿음: 붙으면 True"""
+        mode = self.s.get('climb', 'all')
+        if (mode == 'off' or not d.climb_f or speed > self.STICK_MAX
+                or (where == 'ceil' and (mode != 'all' or not d.ceil_f))):
+            return False
+        scr = SCR.nearest(d.px, d.py)
+        sl, st_, sr, sb = scr['a']
+        d.mode, d.side, d.dir = where, side, (side if where == 'wall' else (side or 1))
+        d.vx = d.vy = d.spin = d.angle = 0.0
+        d.queue, d.pose, d.climb_t, d.armed = [], 'walk', 0.0, False
+        w2, h2 = d.dims()
+        if where == 'wall':
+            d.px = sr - w2 / 2 if side > 0 else sl + w2 / 2
+            d.py = max(st_ + h2 / 2, min(sb - h2 / 2, d.py))
+        else:
+            d.px = max(sl + w2 / 2, min(sr - w2 / 2, d.px))
+            d.py = st_ + h2 / 2
+        d.squash = 0.8
+        return True
+
+    def place_stick(self, d):
+        """살짝 놓은 곳이 바깥 벽·천장 가까이면 붙음"""
+        scr = SCR.nearest(d.px, d.py)
+        sl, st_, sr, sb = scr['a']
+        w, h = d.dims()
+        near = 30 + w / 2
+        if d.py - h / 2 - st_ < 30 and SCR.at(d.px, st_ - 5) is None:
+            self.stick(d, 'ceil', d.dir, 0)
+        elif sr - d.px < near and SCR.at(sr + 2, d.py) is None:
+            self.stick(d, 'wall', 1, 0)
+        elif d.px - sl < near and SCR.at(sl - 3, d.py) is None:
+            self.stick(d, 'wall', -1, 0)
+
+    def startle(self, d, w, h):
+        """벽·천장에 있을 때 마우스가 가까이 오면 깜짝 놀라 떨어짐 (클릭을 가리지 않게)"""
+        c = QCursor.pos()
+        dist, near = math.hypot(c.x() - d.px, c.y() - d.py), max(w, h) * 0.5 + 45
+        if not d.armed:                                    # 방금 붙인 직후: 마우스가 한 번 멀어지면 그때부터 놀람
+            d.armed = dist > near + 40
+            return False
+        if dist < near:
+            d.bubble, d.bubble_t = '깜짝!', 1.2
+            d.drop(-d.side * 120 if d.mode == 'wall' else 0, -60 if d.mode == 'wall' else 0)
+            return True
+        return False
+
+    def trick_drop(self, d, vx, vy, where):
+        """벽·천장에서 스스로 떨어질 때: 설정에 따라 묘기 하나를 무작위로"""
+        t = None
+        if self.s.get('trick', True) and (where == 'ceil' or self.s.get('trick_from', 'ceil') == 'both'):
+            pick = random.choice([None, 'para', 'super', 'flip'])
+            if pick == 'para' and d.para_f:
+                t = pick
+            elif pick == 'super' and d.super_f is not None:
+                t = pick
+                scr = SCR.nearest(d.px, d.py)['a']
+                vx = (1 if d.px < (scr[0] + scr[2]) / 2 else -1) * 260 * d.size / 60
+                d.dir = 1 if vx > 0 else -1
+            elif pick == 'flip':
+                t = pick
+        d.drop(vx, vy, t)
+
+    def climb(self, d, dt, w, h):
+        if self.startle(d, w, h):
+            return
+        scr = SCR.nearest(d.px, d.py)
+        sl, st_, sr, sb = scr['a']
+        k = d.size / 60
+        mode = self.s.get('climb', 'all')
+        d.climb_t += dt
+        if d.mode == 'wall':
+            d.px = sr - w / 2 if d.side > 0 else sl + w / 2
+            d.py -= 34 * k * dt
+            edge_x = sr + 2 if d.side > 0 else sl - 3
+            if SCR.at(edge_x, d.py) is not None:          # 옆 모니터가 나오면 그쪽으로 폴짝
+                d.drop(d.side * 200, -250); return
+            if random.random() < dt * 0.025:               # 힘 빠지면 떨어짐
+                self.trick_drop(d, -d.side * 60, 0, 'wall'); return
+            if d.py - h / 2 <= st_:
+                if mode == 'all' and d.ceil_f and SCR.at(d.px, st_ - 5) is None:
+                    d.mode, d.dir, d.climb_t = 'ceil', -d.side, 0.0
+                    w2, h2 = d.dims()
+                    d.px = sr - w2 / 2 - 4 if d.side > 0 else sl + w2 / 2 + 4
+                    d.py = st_ + h2 / 2
+                else:
+                    self.trick_drop(d, -d.side * 150, -100, 'wall')
+            return
+        # 천장
+        d.py = st_ + h / 2
+        d.px += d.dir * 28 * k * dt
+        if (SCR.at(d.px, st_ - 5) is not None or random.random() < dt * 0.06
+                or d.px - w / 2 < sl or d.px + w / 2 > sr or (d.dir > 0 and d.px > sr - 150)):
+            self.trick_drop(d, d.dir * 80, 0, 'ceil')      # 오른쪽 위 닫기 버튼 쪽 구석은 피함
+
+    def neighbor_at(self, scr, direction, y):
+        l, t, r, b = scr['g']
+        x = r + 2 if direction > 0 else l - 3
+        return SCR.at(x, y) is not None
+
+
+tray = None
+
+
+def main():
+    global tray
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    from settings_ui import load_fonts
+    load_fonts()
+    # 이미 켜져 있으면 설정 창만 열라고 알리고 끝냄
+    sock = QLocalSocket()
+    sock.connectToServer(APP_KEY)
+    if sock.waitForConnected(300):
+        sock.write(b'show'); sock.flush(); sock.waitForBytesWritten(300)
+        return
+    QLocalServer.removeServer(APP_KEY)
+    server = QLocalServer()
+    server.listen(APP_KEY)
+
+    s = load_settings()
+    set_autostart(s.get('autostart', False))
+    ctrl = Ctrl(s)
+
+    from settings_ui import SettingsWindow
+    from help_ui import HelpWindow, TourWindow
+    win = {'w': None, 'help': None, 'tour': None}
+
+    def open_help():
+        if win['help'] is None:
+            win['help'] = HelpWindow(ctrl)
+        win['help'].show_center()
+
+    def open_settings():
+        if win['w'] is None:
+            win['w'] = SettingsWindow(ctrl, save_settings, set_autostart, KIND_NAME, METRICS, chars(), open_help)
+        win['w'].show_center()
+
+    def set_char(dog, ch):
+        dog.cfg['char'] = ch
+        dog.load_char(ch)
+        ctrl.resize_all(); ctrl.apply_visibility()
+        save_settings(ctrl.s)
+        if win['w'] is not None:
+            for card in win['w'].cards:
+                card.sync_char()
+    ctrl.set_char, ctrl.open_settings, ctrl.open_help = set_char, open_settings, open_help
+    ctrl.char_list, ctrl.kind_names = chars(), KIND_NAME
+
+    def tour_done(autostart=None):
+        ctrl.s['tour_done'] = True
+        if autostart is not None:                   # 둘러보기 마지막 장의 체크
+            ctrl.s['autostart'] = autostart
+            set_autostart(autostart)
+        save_settings(ctrl.s)
+
+    def on_conn():
+        c = server.nextPendingConnection()
+        if c:
+            open_settings()
+    server.newConnection.connect(on_conn)
+
+    tray = QSystemTrayIcon(QIcon(os.path.join(RES, 'sprites', 'shiba', '08.png')))
+    menu = QMenu()
+    a_set = QAction('설정 열기', menu); a_set.triggered.connect(open_settings); menu.addAction(a_set)
+    a_help = QAction('사용법', menu); a_help.triggered.connect(open_help); menu.addAction(a_help)
+    a_call = QAction('모두 바닥으로 부르기', menu); a_call.triggered.connect(ctrl.call_all); menu.addAction(a_call)
+    hide = QAction('잠시 숨기기', menu, checkable=True)
+    def toggle_hide(on):
+        ctrl.user_hidden = on
+        ctrl.apply_visibility()
+    hide.toggled.connect(toggle_hide)
+    menu.addAction(hide)
+    menu.addSeparator()
+    quit_a = QAction('끄기', menu); quit_a.triggered.connect(app.quit)
+    menu.addAction(quit_a)
+    tray.setContextMenu(menu)
+    tray.activated.connect(lambda r: open_settings() if r == QSystemTrayIcon.DoubleClick else None)
+    tray.setToolTip('PC 상태 펫')
+    tray.show()
+    if '--settings' in sys.argv:
+        QTimer.singleShot(500, open_settings)
+    if not s.get('tour_done'):
+        def show_tour():
+            win['tour'] = TourWindow(ctrl, open_help, tour_done)
+            win['tour'].show_center()
+        QTimer.singleShot(1500, show_tour)
+    sys.exit(app.exec())
+
+
+if __name__ == '__main__':
+    main()

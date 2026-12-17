@@ -1,0 +1,54 @@
+# PC 상태 펫 (PC Status Pet)
+
+작업표시줄 위를 봉제 인형 펫들이 걸어 다니면서 **내 PC의 CPU·메모리·배터리**를 몸으로 보여 줍니다.
+숫자가 높으면 뛰어다니고, 한가하면 눕고, 졸리면 잡니다. Windows 10/11용.
+
+![캐릭터 9종](docs/characters.png)
+
+## 할 수 있는 것
+- **9종 중에서 골라 세 마리까지**: 시바·포메·사모예드·치즈 고양이·솜사탕 토끼·햄스터·아기 펭귄·아기 판다·아기 오리
+  - 처음 켤 때 둘러보기에서 그림을 눌러 고르고, 나중엔 **펫을 오른쪽 클릭**하거나 설정 창 그림 칸을 누르면 바로 바뀝니다
+- **맡을 숫자**: CPU · 메모리 · 배터리 · 디스크 · 인터넷 중 마리마다 하나 (이름표에 🧠 💾 🔋 💽 📶)
+- **잡고 던지기**: 마우스로 잡아 던지면 날아가고, 창 제목줄에 걸터앉기도 합니다
+- **벽 타기·천장 매달리기**: 화면 끝에서 벽을 타고 천장에 매달려 갑니다. 마우스가 다가오면 깜짝 놀라 떨어져요
+- **떨어질 때 묘기**: 낙하산 · 슈퍼맨 · 공중제비
+- **경고 말풍선**: CPU·메모리가 너무 높거나 배터리가 부족하면 알려 줍니다
+- **여러 모니터**를 넘나들고, **전체화면**(게임·영상)일 때는 그 모니터에서 숨습니다
+- 설정 창 · 사용법 창 · 처음 켤 때 둘러보기
+
+## 설치 (exe)
+1. [Releases](../../releases)에서 `PC-Status-Pet-windows.zip`을 받아 원하는 폴더에 풉니다.
+2. `PC상태펫.exe`를 실행합니다.
+3. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행**을 누릅니다. (서명하지 않은 개인 프로그램이라 뜨는 경고예요)
+
+- 설정: 펫을 오른쪽 클릭 → 설정 열기 (트레이 아이콘 두 번 누르기, exe 한 번 더 실행도 됨)
+- 컴퓨터 켤 때 같이 켜기는 **처음엔 꺼져 있고**, 둘러보기 마지막 장이나 설정 창에서 켤 수 있습니다
+- 설정 파일: `%APPDATA%\PC상태펫\settings.json`
+- 지우기: 설정에서 자동 실행을 끈 뒤 폴더를 지우면 끝
+
+## 개인정보
+인터넷으로 아무것도 보내지 않습니다. CPU·메모리 같은 숫자는 내 PC 안에서만 읽습니다.
+('인터넷' 숫자도 내 PC의 송수신 속도를 잴 뿐, 접속하지 않습니다.)
+
+## 소스로 실행 · 직접 빌드
+```powershell
+pip install -r requirements.txt
+pythonw app.py                 # 실행
+python tests\check_chars.py    # 캐릭터 9종 시험
+pip install pyinstaller; .\build.ps1   # dist\PC상태펫\PC상태펫.exe
+```
+글꼴 Gmarket Sans가 프로그램 안에 들어 있어 따로 설치할 필요가 없습니다.
+
+## 만든 방법
+- 코드: Python + PySide6 + psutil, [Claude Code](https://claude.com/claude-code)와 함께 만들었습니다.
+- 그림: Google Gemini로 그린 봉제 인형풍 시트를 초록 배경 키잉으로 잘라 프레임마다 맞췄습니다. (캐릭터 하나에 38장)
+- 모든 캐릭터는 이 프로젝트를 위해 새로 디자인했습니다.
+
+## 라이선스
+MIT — 코드와 그림 모두. 자세한 내용은 [LICENSE](LICENSE).
+
+글꼴 `fonts/` Gmarket Sans는 © eBay Korea Co., Ltd., SIL Open Font License 1.1 — [fonts/OFL.txt](fonts/OFL.txt).
+
+---
+
+**English**: Plush desktop pets that walk on your Windows taskbar and act out your CPU, memory and battery usage. 9 characters, drag-and-throw, wall climbing, parachute tricks, multi-monitor. Nothing is sent over the network. Download the zip from Releases, unzip, run `PC상태펫.exe`.
