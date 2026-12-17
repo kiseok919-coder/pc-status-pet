@@ -8,6 +8,40 @@ from PySide6.QtWidgets import (QWidget, QLabel, QLineEdit, QComboBox, QSlider, Q
                                QGraphicsDropShadowEffect)
 
 import os, sys
+import psutil
+
+# 숫자 설명 한 곳 (설정 카드·사용법·둘러보기·펫에 마우스 올리기에서 같이 씀)
+# 이름, 비유, 한 줄 설명, 쉬운 긴 설명
+METRIC_INFO = {
+    'cpu': ('🧠 CPU', '컴퓨터 두뇌', '컴퓨터 두뇌가 일하는 정도',
+            '컴퓨터 두뇌가 얼마나 열심히 계산하는지예요. 게임·영상 편집·프로그램 여러 개를 돌리면 바빠져요.'),
+    'mem': ('💾 메모리', '작업 책상', '작업 책상이 찬 정도',
+            '프로그램을 펼쳐 두는 책상이 얼마나 찼는지예요. 창·탭을 많이 열수록 차고, 꽉 차면 느려져요.'),
+    'bat': ('🔋 배터리', '남은 힘', '노트북 배터리 남은 양',
+            '노트북 배터리가 얼마나 남았는지예요. 데스크톱에는 배터리가 없어요.'),
+    'disk': ('💽 디스크', '책장', '책장에서 파일 읽고 쓰기',
+             '파일이 든 책장에서 책을 꺼내고 꽂는 속도예요(남은 용량 아님). 프로그램을 켤 때·파일 복사·업데이트 때 바빠져요.'),
+    'net': ('📶 인터넷', '택배', '인터넷 택배 주고받기',
+            '인터넷으로 주고받는 택배 양이에요. 유튜브·넷플릭스를 보거나 파일을 받으면 바빠져요.'),
+}
+
+
+def apply_pc_type(s, t):
+    # 노트북/데스크톱 고르기: 데스크톱이면 배터리 맡던 펫은 인터넷으로, 노트북이면 되돌림
+    s['pc_type'] = t
+    for d in s['dogs'].values():
+        if t == 'desktop' and d['metric'] == 'bat':
+            d['metric'] = 'net'; d['was_bat'] = True
+        elif t == 'laptop' and d.pop('was_bat', False) and d['metric'] == 'net':
+            d['metric'] = 'bat'
+    s['alerts']['bat']['on'] = t == 'laptop'
+
+
+def has_battery():
+    try:
+        return psutil.sensors_battery() is not None
+    except Exception:
+        return False
 UI = os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(__file__))), 'ui').replace('\\', '/')
 SPRITES = os.path.join(os.path.dirname(UI), 'sprites')
 FONTS = os.path.join(os.path.dirname(UI), 'fonts')
@@ -110,7 +144,7 @@ class Preview(QWidget):
     def __init__(self, dog):
         super().__init__()
         self.dog = dog
-        self.setFixedSize(130, 88)
+        self.setFixedSize(130, 74)
 
     def paintEvent(self, e):
         p = QPainter(self)
@@ -119,7 +153,7 @@ class Preview(QWidget):
         d = self.dog
         f = d.frame()
         dpr = self.devicePixelRatioF()
-        pm = d.pixmap(70, dpr, frame=f, direction=1)
+        pm = d.pixmap(62, dpr, frame=f, direction=1)
         w, h = pm.width() / dpr, pm.height() / dpr
         p.setBrush(QColor(0, 0, 0, 25)); p.setPen(Qt.NoPen)
         p.drawEllipse(QRectF(self.width() / 2 - 40, self.height() - 12, 80, 10))
@@ -134,7 +168,7 @@ class Card(QFrame):
         self.c1, self.c2 = CARD_COLORS.get(dog.char, CARD_COLORS['shiba'])
         kind_name = kind_names[dog.char]
         self.setFixedWidth(244)
-        v = QVBoxLayout(self); v.setContentsMargins(20, 12, 20, 18); v.setSpacing(8)
+        v = QVBoxLayout(self); v.setContentsMargins(20, 10, 20, 12); v.setSpacing(8)
         top = QHBoxLayout()
         self.title = lab(kind_name, 'sec')
         self.show_cb = QCheckBox('보이기')
@@ -152,21 +186,28 @@ class Card(QFrame):
         v.addLayout(row)
         self.char_g = CharGrid(char_list, kind_names, self.char_changed, cols=5, icon=30)
         v.addWidget(self.char_g)
-        g = QGridLayout(); g.setHorizontalSpacing(8); g.setVerticalSpacing(7)
+        g = QGridLayout(); g.setHorizontalSpacing(8); g.setVerticalSpacing(5)
         g.addWidget(lab('이름'), 1, 0)
         self.name_e = QLineEdit(); self.name_e.setPlaceholderText('예: 콩이'); self.name_e.setMaxLength(8)
         g.addWidget(self.name_e, 1, 1)
         g.addWidget(lab('맡을 숫자'), 2, 0)
         self.metric_c = QComboBox()
-        for key, nm in metrics:
-            self.metric_c.addItem(nm, key)
+        bat_ok = has_battery()
+        for i, (key, nm) in enumerate(metrics):
+            info = METRIC_INFO[key]
+            self.metric_c.addItem(nm if key != 'bat' or bat_ok else '배터리 (이 PC엔 없음)', key)
+            self.metric_c.setItemData(i, info[3], Qt.ToolTipRole)
+            if key == 'bat' and not bat_ok:
+                self.metric_c.model().item(i).setEnabled(False)
         g.addWidget(self.metric_c, 2, 1)
-        g.addWidget(lab('크기'), 3, 0)
+        self.metric_h = lab('', 'hint')
+        g.addWidget(self.metric_h, 3, 0, 1, 2)
+        g.addWidget(lab('크기'), 4, 0)
         sz = QHBoxLayout()
         self.size_s = QSlider(Qt.Horizontal); self.size_s.setRange(30, 150)
         self.size_l = lab('60'); self.size_l.setFixedWidth(28)
         sz.addWidget(self.size_s); sz.addWidget(self.size_l)
-        g.addLayout(sz, 3, 1)
+        g.addLayout(sz, 4, 1)
         v.addLayout(g)
         self.load()
         self.show_cb.toggled.connect(self.changed)
@@ -185,6 +226,12 @@ class Card(QFrame):
         self.size_s.setValue(int(c['size'])); self.size_l.setText(str(int(c['size'])))
         for w in (self.show_cb, self.name_e, self.metric_c, self.size_s):
             w.blockSignals(False)
+        self.show_metric_hint()
+
+    def show_metric_hint(self):
+        info = METRIC_INFO[self.dog.cfg['metric']]
+        self.metric_h.setText(f'💡 {info[0].split()[1]} = {info[2]}')
+        self.metric_h.setToolTip(info[3]); self.metric_c.setToolTip(info[3])
 
     def changed(self, *_):
         c = self.dog.cfg
@@ -192,6 +239,7 @@ class Card(QFrame):
         c['name'] = self.name_e.text().strip()
         old_metric = c['metric']
         c['metric'] = self.metric_c.currentData()
+        self.show_metric_hint()
         size_changed = int(c['size']) != self.size_s.value()
         c['size'] = self.size_s.value(); self.size_l.setText(str(self.size_s.value()))
         if c['metric'] != old_metric:
@@ -322,9 +370,11 @@ class SettingsWindow(QWidget):
         right = QVBoxLayout(); right.setSpacing(9)
         right.addWidget(lab('경고 알림 (펫 말풍선)', 'sec'))
         A = s['alerts']
+        self.alert_cb = {}
         for key, text, suffix in [('cpu', 'CPU가', '% 넘으면'), ('mem', '메모리가', '% 넘으면'), ('bat', '배터리가', '% 아래면')]:
             r = QHBoxLayout()
             cb = QCheckBox(text); cb.setChecked(A[key]['on'])
+            self.alert_cb[key] = cb
             sp = QSpinBox(); sp.setRange(5, 99); sp.setValue(int(A[key]['value'])); sp.setFixedWidth(58)
             sp.setButtonSymbols(QSpinBox.NoButtons); sp.setAlignment(Qt.AlignCenter)
             cb.toggled.connect(lambda on, k=key: self.set_alert(k, 'on', on))
@@ -332,6 +382,11 @@ class SettingsWindow(QWidget):
             r.addWidget(cb); r.addWidget(sp); r.addWidget(lab(suffix)); r.addStretch(1)
             right.addLayout(r)
         right.addWidget(lab('같은 경고는 5분에 한 번만 띄워요.', 'hint'))
+        right.addWidget(lab('이 컴퓨터는', 'sec'))
+        self.pc_seg = segmented([('laptop', '💻 노트북'), ('desktop', '🖥️ 데스크톱')], s.get('pc_type', 'laptop'), self.set_pc_type)
+        for b in self.pc_seg._grp.buttons():
+            b.setToolTip('데스크톱이면 배터리 대신 인터넷을 맡아요.')
+        right.addLayout(self.pc_seg)
         right.addStretch(1)
         pg.addLayout(right, 0, 2)
         root.addWidget(panel)
@@ -392,6 +447,15 @@ class SettingsWindow(QWidget):
             for d in self.ctrl.dogs:                      # 끈 자리에 있던 펫은 내려옴
                 if (v == 'off' and d.mode in ('wall', 'ceil')) or (v == 'wall' and d.mode == 'ceil'):
                     d.drop()
+        self.apply()
+
+    def set_pc_type(self, t):
+        apply_pc_type(self.ctrl.s, t)
+        for d in self.ctrl.dogs:
+            d.think = 0
+        for c in self.cards:
+            c.load()
+        cb = self.alert_cb['bat']; cb.blockSignals(True); cb.setChecked(self.ctrl.s['alerts']['bat']['on']); cb.blockSignals(False)
         self.apply()
 
     def set_alert(self, m, field, v):

@@ -4,7 +4,7 @@ from PySide6.QtCore import Qt, QPointF
 from PySide6.QtGui import QPainter, QPixmap, QColor, QGuiApplication
 from PySide6.QtWidgets import (QWidget, QLabel, QPushButton, QCheckBox, QHBoxLayout, QVBoxLayout, QScrollArea, QFrame,
                                QStackedWidget)
-from settings_ui import QSS, lab, shadow, CharGrid
+from settings_ui import QSS, lab, shadow, CharGrid, METRIC_INFO, segmented, apply_pc_type
 
 # (제목, 그림 프레임 종류, 설명 줄들)
 SECTIONS = [
@@ -14,6 +14,8 @@ SECTIONS = [
         '캐릭터는 9종이에요. 펫을 오른쪽 클릭해 그림을 누르거나, 설정 창 카드의 그림 칸을 누르면 바로 바뀌어요.',
         '이름표 아이콘: 🧠 CPU · 💾 메모리 · 🔋 배터리 · 💽 디스크 · 📶 인터넷',
         '오른쪽에 붙는 표시: 🔥 CPU 80% 넘음 · 💦 메모리 85% 넘음 · ⚡ 충전 중']),
+    ('숫자가 뜻하는 것', 'sit', [f'{v[0]} = {v[1]}. {v[3]}' for v in METRIC_INFO.values()] +
+        ['💻 노트북 / 🖥️ 데스크톱은 처음에 자동으로 골라 두고, 둘러보기나 설정 창 "이 컴퓨터는"에서 바꿀 수 있어요. 데스크톱이면 배터리 대신 인터넷을 맡아요.']),
     ('행동으로 읽는 상태', 'run', [
         '😴 자고 있으면 → 컴퓨터가 한가해요.',
         '🏃 뛰고 땀(💦)까지 흘리면 → CPU가 아주 바빠요.',
@@ -140,12 +142,16 @@ class TourWindow(QWidget):
         t = lab('함께할 친구를 골라요', 'title'); t.setAlignment(Qt.AlignCenter); pv.addWidget(t)
         h = lab('그림을 누르면 바로 바뀌어요. 나중에 펫을 오른쪽 클릭해도 바꿀 수 있어요.', 'hint')
         h.setAlignment(Qt.AlignCenter); h.setWordWrap(True); pv.addWidget(h)
-        MN = {'cpu': '🧠 CPU', 'mem': '💾 메모리', 'bat': '🔋 배터리', 'disk': '💽 디스크', 'net': '📶 인터넷'}
-        self.grids = []
+        pc = QHBoxLayout(); pc.addStretch(1); pc.addWidget(lab('이 컴퓨터는'))
+        pcs = segmented([('laptop', '💻 노트북'), ('desktop', '🖥️ 데스크톱')], ctrl.s.get('pc_type', 'laptop'), self.set_pc)
+        pcs.takeAt(pcs.count() - 1); pc.addLayout(pcs); pc.addStretch(1)   # 가운데 정렬(끝 여백 뺌)
+        pv.addLayout(pc)
+        self.ctrl, self.grids, self.rows = ctrl, [], []
         for d in ctrl.dogs:
-            pv.addWidget(lab(f"{MN.get(d.metric, d.metric)} 맡을 친구", 'sec'))
+            rl = lab('', 'sec'); pv.addWidget(rl); self.rows.append(rl)
             g = CharGrid(ctrl.char_list, ctrl.kind_names, lambda k, d=d: ctrl.set_char(d, k), cols=9, icon=34)
             g.set_current(d.char); pv.addWidget(g, 0, Qt.AlignHCenter); self.grids.append(g)
+        self.show_rows()
         pv.addStretch(1)
         self.stack.insertWidget(1, pick)
         root.addWidget(self.stack)
@@ -160,6 +166,20 @@ class TourWindow(QWidget):
         root.addLayout(row)
         self.setFixedSize(470, 450)
         self.update_nav()
+
+    def show_rows(self):
+        for d, rl in zip(self.ctrl.dogs, self.rows):
+            mi = METRIC_INFO[d.metric]
+            rl.setText(f"{mi[0]} 맡을 친구  <span style='color:#9A8670; font-size:12px'>({mi[2]})</span>")
+            rl.setToolTip(mi[3])
+
+    def set_pc(self, t):
+        apply_pc_type(self.ctrl.s, t)
+        for d in self.ctrl.dogs:
+            d.think = 0
+        self.show_rows()
+        if hasattr(self.ctrl, 'save'):
+            self.ctrl.save()
 
     def update_nav(self):
         i, n = self.stack.currentIndex(), self.stack.count()

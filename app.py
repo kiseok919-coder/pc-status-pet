@@ -1,4 +1,4 @@
-# PC 상태 펫 v11 — 작업표시줄 위를 걸어다니는 펫 3마리
+# PC 상태 펫 v13 — 작업표시줄 위를 걸어다니는 펫 3마리
 #   기본: 시바 = CPU, 포메 = 메모리, 사모예드 = 배터리 (설정 창에서 바꿈: CPU·메모리·배터리·디스크·인터넷)
 #   v2: 잡기 · 던지기 · 창 제목줄 위에 걸터앉기
 #   v3: 확장 모니터 넘나들기 · 설정 창(크기·이름·맡을 숫자·활발함·이름표·경고 알림·자동 실행) · 걷기 8장
@@ -7,6 +7,8 @@
 #   v7: 천장(설정에 따라 벽도)에서 떨어질 때 묘기 — 낙하산 · 슈퍼맨 · 공중제비
 #   v8: 이름표에 숫자별 이모티콘(배터리처럼 왼쪽 아이콘 + 오른쪽 상태)
 #   v9: 캐릭터 고르기(강아지 3종 + 고양이·토끼·햄스터·펭귄·판다·오리) · 사용법 창 · 처음 켤 때 둘러보기
+#   v13: 노트북/데스크톱 고르기(둘러보기·설정 창, 처음엔 배터리 유무로 미리 골라 둠)
+#   v12: 배터리 없는 PC(데스크톱)는 배터리 대신 인터넷 · 숫자 뜻 쉬운 설명(설정 카드·사용법·둘러보기·펫에 마우스 올리기)
 #   v11: Gmarket Sans 글꼴 함께 넣음(fonts\) · 캐릭터를 그림으로 고르기 — 설정 카드 그림 칸 · 펫 오른쪽 클릭 · 둘러보기 2장
 #   v10: 설정 파일은 %APPDATA%\PC상태펫 (옛 exe 옆 파일은 읽어 옮김) · 자동 실행은 처음에 꺼 두고 둘러보기 마지막 장에서 묻기
 # 실행: pythonw app.py   (설정: 트레이 아이콘 더블클릭, 또는 바탕화면 아이콘을 한 번 더 실행)
@@ -14,10 +16,10 @@ import sys, os, json, time, random, math, ctypes, winreg
 from collections import deque
 from ctypes import wintypes
 import psutil
-from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint
+from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint, QEvent
 from PySide6.QtGui import (QGuiApplication, QPainter, QImage, QPixmap, QFont, QColor, QCursor,
                            QIcon, QAction, QTransform, QPainterPath, QFontMetricsF)
-from PySide6.QtWidgets import QApplication, QWidget, QSystemTrayIcon, QMenu, QWidgetAction, QLabel
+from PySide6.QtWidgets import QApplication, QWidget, QSystemTrayIcon, QMenu, QWidgetAction, QLabel, QToolTip
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 FROZEN = getattr(sys, 'frozen', False)
@@ -43,7 +45,8 @@ DEFAULT = {
     'climb': 'all',             # off / wall / all(벽+천장)
     'trick': True,              # 떨어질 때 묘기
     'trick_from': 'ceil',       # ceil(천장에서만) / both(벽에서도)
-    'tour_done': False,         # 처음 켤 때 둘러보기를 봤는지
+    'tour_done': False,
+    'pc_type': None,            # 'laptop' / 'desktop' (처음엔 배터리 유무로 자동)         # 처음 켤 때 둘러보기를 봤는지
     'dogs': {
         'shiba': {'char': 'shiba', 'show': True, 'size': 60, 'metric': 'cpu', 'name': ''},
         'pome': {'char': 'pome', 'show': True, 'size': 60, 'metric': 'mem', 'name': ''},
@@ -86,6 +89,12 @@ def load_settings():
                     s['alerts'][m].update(a)
         elif k in s:
             s[k] = v
+    if not s.get('pc_type'):                    # 처음: 배터리가 있으면 노트북, 없으면 데스크톱으로 미리 고름
+        from settings_ui import has_battery, apply_pc_type
+        if has_battery():
+            s['pc_type'] = 'laptop'
+        else:
+            apply_pc_type(s, 'desktop')
     return s
 
 
@@ -635,6 +644,15 @@ class DogWin(QWidget):
         d.hist.append((time.perf_counter(), g.x(), g.y()))
         self.setCursor(Qt.ClosedHandCursor)
 
+    def event(self, e):
+        # 펫에 마우스를 잠시 올리면 맡은 숫자가 무슨 뜻인지 알려 줌
+        if e.type() == QEvent.ToolTip and self.dog.mode not in ('held', 'fly'):
+            from settings_ui import METRIC_INFO
+            i = METRIC_INFO[self.dog.metric]
+            QToolTip.showText(e.globalPos(), f'{i[0]} = {i[1]}\n{i[3]}\n(오른쪽 클릭: 캐릭터 바꾸기·설정)', self)
+            return True
+        return super().event(e)
+
     def contextMenuEvent(self, e):
         # 펫을 오른쪽 클릭하면 그림으로 캐릭터 바꾸기 + 설정·사용법
         from settings_ui import CharGrid, FONT_M, FONT_B
@@ -829,8 +847,8 @@ class Ctrl:
                 user32.SetWindowPos(int(w.winId()), -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
         self.check_alerts()
         if tray:
-            bat = '없음' if st.bat is None else f'{st.bat:.0f}%' + (' 충전 중' if st.plug else '')
-            tray.setToolTip(f'CPU {st.cpu_now:.0f}%  메모리 {st.mem:.0f}%  배터리 {bat}')
+            bat = '' if st.bat is None else f'  배터리 {st.bat:.0f}%' + (' 충전 중' if st.plug else '')
+            tray.setToolTip(f'CPU {st.cpu_now:.0f}%  메모리 {st.mem:.0f}%{bat}')
 
     def check_alerts(self):
         st, A = self.stats, self.s['alerts']
@@ -1248,6 +1266,7 @@ def main():
             for card in win['w'].cards:
                 card.sync_char()
     ctrl.set_char, ctrl.open_settings, ctrl.open_help = set_char, open_settings, open_help
+    ctrl.save = lambda: save_settings(ctrl.s)
     ctrl.char_list, ctrl.kind_names = chars(), KIND_NAME
 
     def tour_done(autostart=None):
