@@ -1,4 +1,7 @@
-# PC 상태 펫 v16 — 작업표시줄 위를 걸어다니는 펫 3마리
+# PC 상태 펫 v17 — 작업표시줄 위를 걸어다니는 펫 3마리
+#   v17: 🔄 자동 업데이트(켤 때 20초 뒤·6시간마다 GitHub 최신 판 확인 → 받고 공식 서명 맞을 때만 바꾸고 다시 켬, updater.py)
+#        펫 늘리기·줄이기(설정 창 ➕ 카드·✕, 최대 8마리) · 일정마다 알려 줄 펫(모두/한 마리) · 간식 주기는 QR 안내 페이지로(카카오페이 링크는 PC에서 404)
+#        📅 일정 — 시간이 되면 펫이 화면 가운데로 와서 알림 창(확인·5분 뒤 다시), 미리 알림(기본 10분 전, 일정 창에서 바꿈), 맡을 숫자에 '일정'
 #   v16: 모니터 작업 영역을 1초마다 다시 읽음(켜자마자 뜨면 보조 모니터 작업표시줄 밑으로 내려가던 문제)
 #   v15: 💡 개발 요청 · 🦴 간식 주기(후원) 버튼 — 펫 오른쪽 클릭 · 트레이 · 설정 창 아래
 #   v14: 정품 확인(공식 판 서명 검사, verify.py) — 설정 창 아래 · 트레이 메뉴 맨 위, 수정된 판이면 알림
@@ -16,7 +19,8 @@
 #   v10: 설정 파일은 %APPDATA%\PC상태펫 (옛 exe 옆 파일은 읽어 옮김) · 자동 실행은 처음에 꺼 두고 둘러보기 마지막 장에서 묻기
 # 실행: pythonw app.py   (설정: 트레이 아이콘 더블클릭, 또는 바탕화면 아이콘을 한 번 더 실행)
 import sys, os, json, time, random, math, ctypes, winreg, threading
-import verify
+import verify, calendar_ui, updater
+from datetime import datetime, timedelta
 from collections import deque
 from ctypes import wintypes
 import psutil
@@ -32,14 +36,16 @@ RES = getattr(sys, '_MEIPASS', BASE)
 SETTINGS = os.path.join(os.environ.get('APPDATA', BASE), 'PC상태펫', 'settings.json')
 OLD_SETTINGS = os.path.join(BASE, 'settings.json')   # v9까지는 exe 옆에 저장
 APP_KEY = 'PC상태펫'
-APP_VERSION = '1.3.1'
+APP_VERSION = '1.4.0'
 REQUEST_URL = 'https://pcpet-ideas.web.app/'
-DONATE_URL = 'https://qr.kakaopay.com/Ej8artq2x'
+DONATE_URL = 'https://pcpet-ideas.web.app/donate/'     # 카카오페이 링크는 휴대폰에서만 열려서 QR 안내 페이지로
 
 
 def open_url(u):
     QDesktopServices.openUrl(QUrl(u))
 KINDS = ['shiba', 'pome', 'samo']
+MAX_PETS = 8
+NEW_PET = {'char': 'shiba', 'show': True, 'size': 60, 'metric': 'cpu', 'name': ''}
 KIND_NAME = {'shiba': '시바', 'pome': '포메', 'samo': '사모예드', 'cat': '치즈 고양이', 'bunny': '솜사탕 토끼',
              'hammy': '햄스터', 'peng': '아기 펭귄', 'panda': '아기 판다', 'duck': '아기 오리'}
 
@@ -47,7 +53,7 @@ KIND_NAME = {'shiba': '시바', 'pome': '포메', 'samo': '사모예드', 'cat':
 def chars():
     """그림이 들어 있는 캐릭터만 (KIND_NAME 순서)"""
     return [k for k in KIND_NAME if os.path.exists(os.path.join(RES, 'sprites', k, 'info.json'))]
-METRICS = [('cpu', 'CPU'), ('mem', '메모리'), ('bat', '배터리'), ('disk', '디스크'), ('net', '인터넷')]
+METRICS = [('cpu', 'CPU'), ('mem', '메모리'), ('bat', '배터리'), ('disk', '디스크'), ('net', '인터넷'), ('cal', '일정')]
 
 DEFAULT = {
     'hide_fullscreen': True, 'cross_monitor': True, 'perch': True, 'autostart': False,
@@ -57,6 +63,9 @@ DEFAULT = {
     'trick': True,              # 떨어질 때 묘기
     'trick_from': 'ceil',       # ceil(천장에서만) / both(벽에서도)
     'tour_done': False,
+    'events': [],               # 📅 일정 (이 컴퓨터에만 저장)
+    'remind_min': 10,           # 미리 알림 몇 분 전 (0이면 안 함)
+    'auto_update': True,        # 새 판 나오면 알아서 바꿈
     'pc_type': None,            # 'laptop' / 'desktop' (처음엔 배터리 유무로 자동)         # 처음 켤 때 둘러보기를 봤는지
     'dogs': {
         'shiba': {'char': 'shiba', 'show': True, 'size': 60, 'metric': 'cpu', 'name': ''},
@@ -90,10 +99,8 @@ def load_settings():
         for k in KINDS:
             s['dogs'][k]['size'] = old['size']
     for k, v in old.items():
-        if k == 'dogs':
-            for kind, d in v.items():
-                if kind in s['dogs']:
-                    s['dogs'][kind].update(d)
+        if k == 'dogs' and v:                                    # 사용자가 늘리고 줄인 펫 목록 그대로
+            s['dogs'] = {kind: {**s['dogs'].get(kind, NEW_PET), **d} for kind, d in v.items()}
         elif k == 'alerts':
             for m, a in v.items():
                 if m in s['alerts']:
@@ -148,7 +155,8 @@ def set_autostart(on):
 
 # ---------- PC 상태 ----------
 class Stats:
-    def __init__(self):
+    def __init__(self, s=None):
+        self.s = s if s is not None else {}          # 일정('cal') 이름표에 씀
         psutil.cpu_percent(None)
         self.cpu = self.cpu_now = 10.0
         self.mem = 0.0
@@ -215,6 +223,8 @@ class Stats:
         if metric == 'net':
             v = self.net_mb
             return f'📶 인터넷 {v:.1f}MB/s' if v < 10 else f'📶 인터넷 {v:.0f}MB/s'
+        if metric == 'cal':
+            return calendar_ui.label_text(self.s)
         return ''
 
     def big(self, metric):
@@ -229,6 +239,8 @@ class Stats:
             return f'{self.disk_mb:.1f}MB/s'
         if metric == 'net':
             return f'{self.net_mb:.1f}MB/s'
+        if metric == 'cal':
+            return calendar_ui.big_text(self.s)
         return ''
 
 
@@ -412,6 +424,7 @@ class Dog:
         self.swing = 0.0
         self.hover = False
         self.bubble, self.bubble_t = '', 0.0
+        self.goto = None                           # 가야 할 x (일정 알림)
         self.fs_hidden = False
 
     def load_char(self, char):
@@ -441,11 +454,16 @@ class Dog:
         return int(self.cfg['size'])
 
     @property
+    def title(self):
+        """사람이 보는 이름: 지어 준 이름, 없으면 캐릭터 이름"""
+        return self.cfg.get('name', '').strip() or KIND_NAME.get(self.char, self.char)
+
+    @property
     def metric(self):
         return self.cfg['metric']
 
     def label(self, st):
-        t = st.text(self.metric)
+        t = calendar_ui.label_text(self.ctrl.s, pet=self.kind) if self.metric == 'cal' else st.text(self.metric)
         n = self.cfg.get('name', '').strip()
         return f'{n} · {t}' if n else t
 
@@ -477,6 +495,10 @@ class Dog:
         self.sweat = False
         m = self.metric
         self.puff = 1.0
+        if self.goto is not None:                  # 일정 알림: 화면 가운데로 달려감
+            self.dir = 1 if self.goto > self.px else -1
+            self.go('run'); self.speed, self.fps = 110, 14
+            return
         if m in ('cpu', 'disk', 'net'):
             c = st.busy(m)
             if c < 15 + shift:
@@ -504,6 +526,8 @@ class Dog:
             else:
                 self.go('sit' if r < 0.15 + sitp else ('run' if r > 0.9 - sitp else 'walk'))
                 self.speed, self.fps = (55 * sp, 11) if self.want == 'run' else (28 * sp, 10)
+        elif m == 'cal':                           # 일정 맡은 펫은 느긋하게
+            self.go('sit' if r < 0.35 + sitp else 'walk'); self.speed, self.fps = 22 * sp, 9
         else:  # bat
             b = st.bat
             if b is None:
@@ -681,6 +705,7 @@ class DogWin(QWidget):
         grid.set_current(self.dog.char)
         ga = QWidgetAction(m); ga.setDefaultWidget(grid); m.addAction(ga)
         m.addSeparator()
+        m.addAction('📅 일정', c.open_calendar)
         m.addAction('⚙️ 설정 열기', c.open_settings)
         m.addAction('📖 사용법', c.open_help)
         m.addSeparator()
@@ -800,17 +825,20 @@ class Ctrl:
         global SCR
         self.s = settings
         SCR = Screens()
-        self.stats = Stats()
+        self.stats = Stats(settings)
         a = SCR.primary
         floor = a.bottom() + 1
-        xs = [0.25, 0.5, 0.7]
-        self.dogs = [Dog(k, a.left() + a.width() * x, floor, self) for k, x in zip(KINDS, xs)]
+        keys = list(self.s['dogs'])
+        self.dogs = [Dog(k, a.left() + a.width() * (0.2 + 0.6 * (i + 0.5) / len(keys)), floor, self) for i, k in enumerate(keys)]
         self.wins = [DogWin(self, d) for d in self.dogs]
         self.wlist, self.wlist_t = [], 0.0
         self.perch_check = 0.0
         self.user_hidden = False
         self.alert_hot = {}           # metric -> 넘은 지 몇 초
         self.alert_last = {}          # metric -> 마지막 알림 시각
+        self.ev_fired = set()         # 이미 띄운 일정 알림
+        self.snoozes = []             # (다시 알릴 시각, 일정)
+        self.popups = []
         self.last = time.perf_counter()
         for d in self.dogs:
             d.py = floor - d.dims()[1] / 2
@@ -861,6 +889,7 @@ class Ctrl:
             if w.isVisible():
                 user32.SetWindowPos(int(w.winId()), -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
         self.check_alerts()
+        self.check_events()
         if tray:
             bat = '' if st.bat is None else f'  배터리 {st.bat:.0f}%' + (' 충전 중' if st.plug else '')
             tray.setToolTip(f'CPU {st.cpu_now:.0f}%  메모리 {st.mem:.0f}%{bat}')
@@ -884,6 +913,82 @@ class Ctrl:
                     self.alert_last[m] = now
                     for d in dogs:
                         d.bubble, d.bubble_t = text[m], 5.0
+
+    def check_events(self):
+        now = datetime.now()
+        due = calendar_ui.due(self.s.get('events', []), now, int(self.s.get('remind_min', 10)), self.ev_fired)
+        for kind, ev, mins in sorted(due, key=lambda x: x[0] == 'now'):     # 정시 알림 말풍선이 미리 알림에 덮이지 않게 나중에
+            if kind == 'pre':
+                self.event_bubble(ev, f'⏰ {mins}분 뒤! {calendar_ui.short(ev["text"])}', 15.0)
+            else:
+                self.event_alert(ev, ev['time'])
+        for item in [x for x in self.snoozes if x[0] <= now]:
+            self.snoozes.remove(item)
+            self.event_alert(item[1], f'{now:%H:%M}')
+
+    def event_dogs(self, ev):
+        """일정을 알려 줄 펫들: 'all'이면 보이는 펫 모두, 아니면 그 펫 (안 보이거나 없으면 보이는 첫 펫)"""
+        dogs = [d for d in self.dogs if d.cfg['show'] and d.mode != 'held']
+        pet = ev.get('pet', 'all')
+        if pet == 'all':
+            return dogs
+        one = [d for d in dogs if d.kind == pet]
+        return one or dogs[:1]
+
+    def event_bubble(self, ev, text, sec):
+        for d in self.event_dogs(ev):
+            d.bubble, d.bubble_t = text, sec
+
+    def event_alert(self, ev, when):
+        dogs = self.event_dogs(ev)
+        for i, d in enumerate(dogs):
+            d.bubble, d.bubble_t = f'⏰ {calendar_ui.short(ev["text"])} 시간!', 30.0
+            if d.perch or d.mode in CLIMBING:
+                d.drop()
+            l, _, r, _ = SCR.nearest(d.px, d.py)['a']
+            d.goto = (l + r) / 2 + (i - (len(dogs) - 1) / 2) * d.size * 1.4     # 여럿이면 나란히
+            d.think = 0
+        def snooze(e):
+            self.snoozes.append((datetime.now() + timedelta(minutes=5), e))
+        who = '모두' if ev.get('pet', 'all') == 'all' else (dogs[0].title if dogs else '')
+        pop = calendar_ui.AlertPopup(ev, when, snooze, who=who, char=dogs[0].char if dogs and len(dogs) == 1 else None)
+        pop.destroyed.connect(lambda *_: self.popups.remove(pop) if pop in self.popups else None)
+        self.popups.append(pop)
+        pop.show_center()
+
+    def add_pet(self):
+        if len(self.dogs) >= MAX_PETS:
+            return None
+        n = 4
+        while f'p{n}' in self.s['dogs']:
+            n += 1
+        used = {d.char for d in self.dogs}
+        char = next((c for c in chars() if c not in used), 'shiba')
+        size = round(sum(d.size for d in self.dogs) / len(self.dogs)) if self.dogs else 60
+        key = f'p{n}'
+        self.s['dogs'][key] = dict(NEW_PET, char=char, size=size)
+        a = SCR.primary
+        d = Dog(key, a.left() + a.width() * random.uniform(0.3, 0.7), a.bottom() + 1, self)
+        d.py = a.top() + d.dims()[1]
+        d.drop(0, 0, 'para' if d.para_f else None)            # 낙하산 타고 내려옴
+        d.bubble, d.bubble_t = '안녕!', 3.0
+        self.dogs.append(d); self.wins.append(DogWin(self, d))
+        self.wins[-1].place(); self.apply_visibility()
+        self.save()
+        return d
+
+    def remove_pet(self, d):
+        if len(self.dogs) <= 1 or d not in self.dogs:
+            return False
+        i = self.dogs.index(d)
+        w = self.wins.pop(i); self.dogs.pop(i)
+        w.hide(); w.deleteLater()
+        del self.s['dogs'][d.kind]
+        for ev in self.s.get('events', []):                    # 그 펫 일정은 모두에게
+            if ev.get('pet') == d.kind:
+                ev['pet'] = 'all'
+        self.save()
+        return True
 
     def windows(self):
         now = time.perf_counter()
@@ -928,7 +1033,7 @@ class Ctrl:
             for j in range(i + 1, len(g)):
                 a, b = g[i], g[j]
                 same = (a.perch is None and b.perch is None) or (a.perch and b.perch and a.perch[0] == b.perch[0])
-                if not same or abs(a.py - b.py) > 40:
+                if not same or abs(a.py - b.py) > 40 or a.goto is not None or b.goto is not None:
                     continue
                 if abs(a.px - b.px) < 20 * (a.size + b.size) / 60:
                     left, right = (a, b) if a.px < b.px else (b, a)
@@ -989,6 +1094,10 @@ class Ctrl:
             hw, pl, pt = d.perch
             floor, lo, hi = pt, pl + w / 2, d.perch_r - w / 2
             d.perch_time += dt
+        if d.goto is not None and d.pose in MOVING and abs(d.px - d.goto) < 25:
+            d.goto = None                              # 도착: 앉아서 말풍선 (방향이 틀어져도 brain이 2~3초마다 다시 맞춤)
+            d.queue, d.want = [], ''
+            d.go('sit'); d.think = 6.0
         if d.pose in MOVING:
             d.px += d.dir * d.speed * (d.size / 60) * dt
             if d.px < lo or d.px > hi:
@@ -1011,7 +1120,7 @@ class Ctrl:
                             d.drop(d.dir * 230, -(math.sqrt(2 * GRAVITY * (up + h * 0.6)) + 120))
                             return
                         # 같은 높이면 그냥 걸어서 넘어감
-            elif random.random() < dt * 0.04:
+            elif d.goto is None and random.random() < dt * 0.04:
                 d.dir *= -1
         if d.perch and d.perch_time > 90 + hash(d.kind) % 60 and d.lock <= 0 and random.random() < dt * 0.05:
             d.drop(d.dir * 150, -350); return
@@ -1244,6 +1353,15 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     from settings_ui import load_fonts
     load_fonts()
+    if '--after-update' in sys.argv:                 # 자동 업데이트로 다시 켜짐: 옛 판이 끝나길 기다림
+        try:
+            old = int(sys.argv[sys.argv.index('--after-update') + 1])
+            for _ in range(100):
+                if not psutil.pid_exists(old):
+                    break
+                time.sleep(0.15)
+        except (ValueError, IndexError):
+            pass
     # 이미 켜져 있으면 설정 창만 열라고 알리고 끝냄
     sock = QLocalSocket()
     sock.connectToServer(APP_KEY)
@@ -1253,6 +1371,8 @@ def main():
     QLocalServer.removeServer(APP_KEY)
     server = QLocalServer()
     server.listen(APP_KEY)
+    if FROZEN:                                       # 이미 켜진 게 없을 때만(받는 중인 임시 폴더를 지우지 않게)
+        threading.Thread(target=updater.cleanup, args=(BASE,), daemon=True).start()   # 옮겨 둔 옛 파일 지우기
 
     s = load_settings()
     set_autostart(s.get('autostart', False))
@@ -1265,7 +1385,12 @@ def main():
 
     from settings_ui import SettingsWindow
     from help_ui import HelpWindow, TourWindow
-    win = {'w': None, 'help': None, 'tour': None}
+    win = {'w': None, 'help': None, 'tour': None, 'cal': None}
+
+    def open_calendar():
+        if win['cal'] is None:
+            win['cal'] = calendar_ui.CalendarWindow(ctrl, lambda: save_settings(ctrl.s))
+        win['cal'].show_center()
 
     def open_help():
         if win['help'] is None:
@@ -1280,12 +1405,15 @@ def main():
     def set_char(dog, ch):
         dog.cfg['char'] = ch
         dog.load_char(ch)
+        dog.bubble, dog.bubble_t = '짠! 바뀌었어요', 2.5
         ctrl.resize_all(); ctrl.apply_visibility()
         save_settings(ctrl.s)
         if win['w'] is not None:
             for card in win['w'].cards:
                 card.sync_char()
     ctrl.set_char, ctrl.open_settings, ctrl.open_help = set_char, open_settings, open_help
+    ctrl.open_calendar = open_calendar
+    ctrl.max_pets = MAX_PETS
     ctrl.save = lambda: save_settings(ctrl.s)
     ctrl.char_list, ctrl.kind_names = chars(), KIND_NAME
 
@@ -1312,10 +1440,79 @@ def main():
                       + (' — 공식 링크 열기' if ctrl.integrity in ('modified', 'unofficial') else ''))
         a_ver.setEnabled(ctrl.integrity in ('modified', 'unofficial'))
     menu.aboutToShow.connect(upd_ver)
+    menu.addAction('📅 일정', open_calendar)
+    # --- 자동 업데이트 ---
+    upd = {'busy': False, 'ready': None, 'msg': None, 'manual': False, 'failed': set()}
+    log_dir = os.path.dirname(SETTINGS)
+
+    def upd_log(t):
+        try:
+            os.makedirs(log_dir, exist_ok=True)
+            open(os.path.join(log_dir, 'update.log'), 'a', encoding='utf-8').write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {t}\n')
+        except Exception:
+            pass
+
+    def upd_check(manual=False):
+        if upd['busy'] or upd['ready']:
+            return
+        if not FROZEN:
+            if manual:
+                tray.showMessage('PC 상태 펫', '소스로 실행 중이라 업데이트는 exe 판에서만 돼요.')
+            return
+        upd['busy'], upd['manual'] = True, manual
+        def work():
+            try:
+                ver, url = updater.latest()
+                mine = os.environ.get('PCPET_FAKE_VERSION', APP_VERSION)
+                if not updater.newer(mine, ver) or ver in upd['failed']:
+                    upd['msg'] = ('latest', ver); return
+                upd_log(f'새 판 {ver} 받는 중 (지금 {mine})')
+                root, work_dir = updater.prepare(BASE, url, log_dir)
+                upd['ready'] = (ver, root, work_dir)
+            except Exception as e:
+                upd['msg'] = ('error', str(e)); upd_log(f'업데이트 실패: {e!r}')
+                if 'ver' in locals():
+                    upd['failed'].add(ver)                 # 같은 판은 이번에 다시 안 받음
+            finally:
+                upd['busy'] = False
+        threading.Thread(target=work, daemon=True).start()
+
+    def upd_poll():
+        m, upd['msg'] = upd['msg'], None
+        if m and upd['manual']:
+            tray.showMessage('PC 상태 펫', f'지금이 최신 판이에요 (v{APP_VERSION}).' if m[0] == 'latest'
+                             else '업데이트를 확인하지 못했어요. 인터넷 연결을 확인해 주세요.')
+        if upd['ready']:
+            ver, root, work_dir = upd['ready']; upd['ready'] = None
+            for d in ctrl.dogs:
+                d.bubble, d.bubble_t = f'새 판 v{ver}로 바꿀게요!', 4.0
+            tray.showMessage('PC 상태 펫 업데이트', f'v{ver}로 바꾸고 다시 켜요. 설정·일정은 그대로예요.')
+            def go():
+                try:
+                    save_settings(ctrl.s)
+                    updater.swap(BASE, root)
+                    upd_log(f'v{ver} 파일 바꿈 → 다시 켬')
+                    updater.restart(BASE, os.getpid())
+                    app.quit()
+                except Exception as e:
+                    upd_log(f'적용 실패(옛 판 그대로): {e!r}')
+                    upd['failed'].add(ver)
+            QTimer.singleShot(3500, go)
+    upd_timer = QTimer(); upd_timer.timeout.connect(upd_poll); upd_timer.start(1000)
+    auto = lambda: upd_check() if ctrl.s.get('auto_update', True) else None
+    QTimer.singleShot(int(os.environ.get('PCPET_UPDATE_DELAY', '20')) * 1000, auto)
+    upd_every = QTimer(); upd_every.timeout.connect(auto); upd_every.start(6 * 3600 * 1000)
+    ctrl._upd_timers = (upd_timer, upd_every)
+
     a_set = QAction('설정 열기', menu); a_set.triggered.connect(open_settings); menu.addAction(a_set)
     a_help = QAction('사용법', menu); a_help.triggered.connect(open_help); menu.addAction(a_help)
     menu.addAction('💡 개발 요청 남기기', lambda: open_url(REQUEST_URL))
     menu.addAction('🦴 간식 주기 (후원)', lambda: open_url(DONATE_URL))
+    a_auto = QAction('🔄 자동 업데이트', menu, checkable=True); a_auto.setChecked(ctrl.s.get('auto_update', True))
+    def set_auto(on):
+        ctrl.s['auto_update'] = on; save_settings(ctrl.s)
+    a_auto.toggled.connect(set_auto); menu.addAction(a_auto)
+    menu.addAction('업데이트 확인', lambda: upd_check(manual=True))
     a_call = QAction('모두 바닥으로 부르기', menu); a_call.triggered.connect(ctrl.call_all); menu.addAction(a_call)
     hide = QAction('잠시 숨기기', menu, checkable=True)
     def toggle_hide(on):

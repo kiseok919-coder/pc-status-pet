@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, QTimer, QPointF, QRectF
 from PySide6.QtGui import (QFont, QColor, QPainter, QLinearGradient, QPainterPath, QGuiApplication, QBrush,
                            QPixmap, QIcon, QFontDatabase)
 from PySide6.QtCore import QSize
-from PySide6.QtWidgets import (QWidget, QLabel, QLineEdit, QComboBox, QSlider, QCheckBox, QPushButton,
+from PySide6.QtWidgets import (QWidget, QLabel, QLineEdit, QComboBox, QSlider, QCheckBox, QPushButton, QScrollArea,
                                QHBoxLayout, QVBoxLayout, QGridLayout, QButtonGroup, QSpinBox, QFrame,
                                QGraphicsDropShadowEffect)
 
@@ -23,6 +23,8 @@ METRIC_INFO = {
              '파일이 든 책장에서 책을 꺼내고 꽂는 속도예요(남은 용량 아님). 프로그램을 켤 때·파일 복사·업데이트 때 바빠져요.'),
     'net': ('📶 인터넷', '택배', '인터넷 택배 주고받기',
             '인터넷으로 주고받는 택배 양이에요. 유튜브·넷플릭스를 보거나 파일을 받으면 바빠져요.'),
+    'cal': ('📅 일정', '비서', '다음 일정까지 남은 시간',
+            '📅 일정 창(펫 오른쪽 클릭)에 적어 둔 다음 일정을 이름표에 보여 줘요. 미리 알림(기본 10분 전)과 시간이 되면 화면 가운데로 와서 알려 줘요.'),
 }
 
 
@@ -109,7 +111,7 @@ class CharGrid(QWidget):
             "QPushButton#chr { padding: 2px; border-radius: 10px; background: rgba(255,255,255,150);"
             " border: 2px solid transparent; }"
             "QPushButton#chr:hover { background: white; border: 2px solid #FFD2A0; }"
-            "QPushButton#chr:checked { background: white; border: 2px solid #FF9F43; }")
+            "QPushButton#chr:checked { background: #FF9F43; border: 3px solid #D9700F; }")     # 고른 칸은 주황으로 꽉
         g = QGridLayout(self); g.setContentsMargins(0, 0, 0, 0); g.setSpacing(4)
         self.grp = QButtonGroup(self); self.grp.setExclusive(True)
         self.btns = {}
@@ -172,7 +174,11 @@ class Card(QFrame):
         top = QHBoxLayout()
         self.title = lab(kind_name, 'sec')
         self.show_cb = QCheckBox('보이기')
-        top.addWidget(self.title); top.addStretch(1); top.addWidget(self.show_cb)
+        self.rm = QPushButton('✕'); self.rm.setFixedSize(26, 26); self.rm.setToolTip('이 펫 빼기')
+        self.rm.setStyleSheet('QPushButton { padding: 0; border-radius: 13px; font-size: 12px; background: rgba(255,255,255,170); }'
+                              'QPushButton:hover { background: #FFDCC8; color: #B23A00; }')
+        self.rm.clicked.connect(lambda: self.ui.remove_card(self))
+        top.addWidget(self.title); top.addStretch(1); top.addWidget(self.show_cb); top.addWidget(self.rm)
         v.addLayout(top)
         row = QHBoxLayout()
         self.pv = Preview(dog)
@@ -250,7 +256,13 @@ class Card(QFrame):
         self.dog.cfg['char'] = ch
         self.dog.load_char(ch)
         self.sync_char()
+        self.dog.bubble, self.dog.bubble_t = '짠! 바뀌었어요', 2.5      # 화면의 펫이 바로 알려 줌
         self.ui.apply(True)
+
+    def mousePressEvent(self, e):
+        # 카드를 누르면 화면에서 그 펫이 '나 여기!' (어느 펫 카드인지 알 수 있게)
+        self.dog.bubble, self.dog.bubble_t = '나 여기!', 2.0
+        super().mousePressEvent(e)
 
     def sync_char(self):
         # 펫 오른쪽 클릭·둘러보기에서 바꿨을 때도 카드 모양을 맞춤
@@ -262,8 +274,12 @@ class Card(QFrame):
 
     def refresh(self, stats):
         m = self.dog.cfg['metric']
-        self.big.setText(stats.big(m))
-        names = {'cpu': 'CPU', 'mem': '메모리', 'bat': '배터리', 'disk': '디스크', 'net': '인터넷'}
+        if m == 'cal':
+            import calendar_ui
+            self.big.setText(calendar_ui.big_text(self.dog.ctrl.s, pet=self.dog.kind))
+        else:
+            self.big.setText(stats.big(m))
+        names = {'cpu': 'CPU', 'mem': '메모리', 'bat': '배터리', 'disk': '디스크', 'net': '인터넷', 'cal': '일정'}
         pose = {'walk': '걷는 중', 'run': '뛰는 중', 'sit': '앉아 있음', 'lie': '엎드림', 'sleep': '자는 중',
                 'stretch': '기지개', 'dizzy': '어지러움', 'shake': '털기', 'hero': '멋진 착지!'}
         state = {'held': '잡혀 있음', 'fly': '날아가는 중', 'wall': '벽 타는 중', 'ceil': '천장 매달림'}.get(self.dog.mode, pose.get(self.dog.pose, ''))
@@ -311,7 +327,7 @@ class SettingsWindow(QWidget):
         from PySide6.QtGui import QIcon
         import os
         self.setWindowIcon(QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'icon.ico')))
-        root = QVBoxLayout(self); root.setContentsMargins(24, 20, 24, 20); root.setSpacing(16)
+        root = QVBoxLayout(self); root.setContentsMargins(24, 16, 24, 16); root.setSpacing(10)
 
         head = QHBoxLayout()
         hv = QVBoxLayout(); hv.setSpacing(2)
@@ -320,11 +336,30 @@ class SettingsWindow(QWidget):
         head.addLayout(hv); head.addStretch(1)
         root.addLayout(head)
 
-        cards = QHBoxLayout(); cards.setSpacing(16)
+        # 펫 카드(3장까지 한눈에, 더 늘리면 옆으로 밀어 보기) + 맨 끝 ➕ 펫 추가
+        self.card_args = (kind_names, metrics, char_list)
         self.cards = [Card(self, d, kind_names, metrics, char_list) for d in ctrl.dogs]
+        holder = QWidget(); holder.setStyleSheet('background: transparent;')
+        self.cards_l = QHBoxLayout(holder); self.cards_l.setContentsMargins(0, 0, 0, 0); self.cards_l.setSpacing(16)
         for c in self.cards:
-            cards.addWidget(c)
-        root.addLayout(cards)
+            self.cards_l.addWidget(c)
+        self.add_b = QPushButton('➕\n펫 추가'); self.add_b.setFixedWidth(120); self.add_b.setCursor(Qt.PointingHandCursor)
+        self.add_b.setStyleSheet(f"QPushButton {{ font-family: '{FONT_B}'; font-size: 15px; color: #B0683A; border: 2px dashed #F0C89A;"
+                                 " border-radius: 18px; background: rgba(255,255,255,120); }"
+                                 "QPushButton:hover { background: #FFF1E0; border-color: #FF9F43; }"
+                                 "QPushButton:disabled { color: #C9B8A6; border-color: #E8DCCD; }")
+        self.add_b.clicked.connect(self.add_card)
+        self.cards_l.addWidget(self.add_b); self.cards_l.addStretch(1)
+        self.scroll = QScrollArea(); self.scroll.setWidget(holder); self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setStyleSheet('QScrollArea { background: transparent; }'
+                                  'QScrollBar:horizontal { height: 10px; background: #F3E6D6; border-radius: 5px; margin: 0 40px; }'
+                                  'QScrollBar::handle:horizontal { background: #FFB35C; border-radius: 5px; min-width: 60px; }'
+                                  'QScrollBar::add-line, QScrollBar::sub-line { width: 0; }')
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setFixedWidth(3 * 244 + 3 * 16 + 120 + 4)
+        root.addWidget(self.scroll)
+        self.fit_cards()
 
         panel = QFrame(); panel.setObjectName('panel'); shadow(panel, 20, 4, 30)
         pg = QGridLayout(panel); pg.setContentsMargins(20, 16, 20, 18); pg.setHorizontalSpacing(28); pg.setVerticalSpacing(10)
@@ -334,7 +369,7 @@ class SettingsWindow(QWidget):
         left.addWidget(lab('움직임과 모양', 'sec'))
         rowa = QHBoxLayout(); rowa.addWidget(lab('전체 크기'))
         self.all_size = QSlider(Qt.Horizontal); self.all_size.setRange(30, 150)
-        self.all_size.setValue(int(sum(d.cfg['size'] for d in ctrl.dogs) / 3))
+        self.all_size.setValue(int(sum(d.cfg['size'] for d in ctrl.dogs) / len(ctrl.dogs)))
         self.all_size_l = lab(str(self.all_size.value())); self.all_size_l.setFixedWidth(28)
         self.all_size.valueChanged.connect(self.set_all_size)
         rowa.addWidget(self.all_size, 1); rowa.addWidget(self.all_size_l)
@@ -405,6 +440,9 @@ class SettingsWindow(QWidget):
             b_don = QPushButton('🦴 간식 주기'); b_don.clicked.connect(lambda: ctrl.open_url(ctrl.donate_url))
             b_don.setToolTip('카카오페이로 만든 사람에게 간식을 사 줄 수 있어요. 금액은 마음대로!')
             foot.addWidget(b_req); foot.addWidget(b_don)
+        if hasattr(ctrl, 'open_calendar'):
+            b_cal = QPushButton('📅 일정'); b_cal.clicked.connect(ctrl.open_calendar)
+            foot.insertWidget(0, b_cal)
         foot.addStretch(1)
         foot.addWidget(self.ver); foot.addSpacing(10); foot.addWidget(b_close)
         root.addLayout(foot)
@@ -443,6 +481,33 @@ class SettingsWindow(QWidget):
             self.ctrl.resize_all()
         self.ctrl.apply_visibility()
         self.save(self.ctrl.s)
+
+    def fit_cards(self):
+        h = max(c.sizeHint().height() for c in self.cards)
+        many = len(self.cards) > 3
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOn if many else Qt.ScrollBarAlwaysOff)
+        self.scroll.setFixedHeight(h + (12 if many else 0))
+        self.add_b.setFixedHeight(h - 10)
+        full = len(self.cards) >= getattr(self.ctrl, 'max_pets', 8)
+        self.add_b.setEnabled(not full); self.add_b.setText('최대\n8마리' if full else '➕\n펫 추가')
+        for c in self.cards:
+            c.rm.setVisible(len(self.cards) > 1)
+
+    def add_card(self):
+        d = self.ctrl.add_pet()
+        if d is None:
+            return
+        c = Card(self, d, *self.card_args)
+        self.cards.append(c)
+        self.cards_l.insertWidget(len(self.cards) - 1, c)
+        self.fit_cards()
+        QTimer.singleShot(50, lambda: self.scroll.horizontalScrollBar().setValue(self.scroll.horizontalScrollBar().maximum()))
+
+    def remove_card(self, card):
+        if self.ctrl.remove_pet(card.dog):
+            self.cards.remove(card)
+            card.setParent(None); card.deleteLater()
+            self.fit_cards()
 
     def set_all_size(self, v):
         self.all_size_l.setText(str(v))
