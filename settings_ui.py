@@ -437,8 +437,8 @@ class SettingsWindow(QWidget):
         foot.addWidget(b_call); foot.addWidget(b_test); foot.addWidget(b_help)
         if hasattr(ctrl, 'open_url'):
             b_req = QPushButton('💡 개발 요청'); b_req.clicked.connect(lambda: ctrl.open_url(ctrl.request_url))
-            b_don = QPushButton('🦴 간식 주기'); b_don.clicked.connect(lambda: ctrl.open_url(ctrl.donate_url))
-            b_don.setToolTip('카카오페이로 만든 사람에게 간식을 사 줄 수 있어요. 금액은 마음대로!')
+            b_don = QPushButton('🐾 같이 후원하기'); b_don.clicked.connect(lambda: ctrl.open_url(ctrl.donate_url))
+            b_don.setToolTip('유기동물 간식 나눔: AI 도구비·서버비만 빼고 전부 유기동물 보호소에 후원해요. 내역은 매달 공개!')
             foot.addWidget(b_req); foot.addWidget(b_don)
         if hasattr(ctrl, 'open_calendar'):
             b_cal = QPushButton('📅 일정'); b_cal.clicked.connect(ctrl.open_calendar)

@@ -1,4 +1,6 @@
-# PC 상태 펫 v17 — 작업표시줄 위를 걸어다니는 펫 3마리
+# PC 상태 펫 v18 — 작업표시줄 위를 걸어다니는 펫 3마리
+#   v18(1.4.1): 🐾 같이 후원하기(유기동물 간식 나눔) — 후원금은 AI 도구비·서버비 빼고 전부 유기동물 보호소, 내역 매달 공개
+#        + 기관용 판(org.flag: 인터넷 안 씀·자동 업데이트 빠짐·링크는 QR) · 다른 앱 뒤로 숨던 문제 고침(SetWindowPos argtypes: HWND_TOPMOST가 64비트에서 조용히 실패하던 것)
 #   v17: 🔄 자동 업데이트(켤 때 20초 뒤·6시간마다 GitHub 최신 판 확인 → 받고 공식 서명 맞을 때만 바꾸고 다시 켬, updater.py)
 #        펫 늘리기·줄이기(설정 창 ➕ 카드·✕, 최대 8마리) · 일정마다 알려 줄 펫(모두/한 마리) · 간식 주기는 QR 안내 페이지로(카카오페이 링크는 PC에서 404)
 #        📅 일정 — 시간이 되면 펫이 화면 가운데로 와서 알림 창(확인·5분 뒤 다시), 미리 알림(기본 10분 전, 일정 창에서 바꿈), 맡을 숫자에 '일정'
@@ -19,7 +21,7 @@
 #   v10: 설정 파일은 %APPDATA%\PC상태펫 (옛 exe 옆 파일은 읽어 옮김) · 자동 실행은 처음에 꺼 두고 둘러보기 마지막 장에서 묻기
 # 실행: pythonw app.py   (설정: 트레이 아이콘 더블클릭, 또는 바탕화면 아이콘을 한 번 더 실행)
 import sys, os, json, time, random, math, ctypes, winreg, threading
-import verify, calendar_ui, updater
+import verify, calendar_ui
 from datetime import datetime, timedelta
 from collections import deque
 from ctypes import wintypes
@@ -33,16 +35,34 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 FROZEN = getattr(sys, 'frozen', False)
 BASE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 RES = getattr(sys, '_MEIPASS', BASE)
+# 기관용 판(망분리·공공기관 PC): exe 안에 org.flag가 있으면 인터넷을 전혀 안 씀 — 자동 업데이트 없음(모듈째 빠짐), 링크는 휴대폰용 QR로
+ORG = os.path.exists(os.path.join(RES, 'org.flag'))
+if not ORG:
+    import updater
 SETTINGS = os.path.join(os.environ.get('APPDATA', BASE), 'PC상태펫', 'settings.json')
 OLD_SETTINGS = os.path.join(BASE, 'settings.json')   # v9까지는 exe 옆에 저장
 APP_KEY = 'PC상태펫'
-APP_VERSION = '1.4.0'
+APP_VERSION = '1.4.1'
 REQUEST_URL = 'https://pcpet-ideas.web.app/'
 DONATE_URL = 'https://pcpet-ideas.web.app/donate/'     # 카카오페이 링크는 휴대폰에서만 열려서 QR 안내 페이지로
 
 
+QR = {REQUEST_URL: 'qr_request.png', DONATE_URL: 'qr_donate.png', verify.OFFICIAL_URL: 'qr_official.png'}
+
+
 def open_url(u):
-    QDesktopServices.openUrl(QUrl(u))
+    if not ORG:
+        QDesktopServices.openUrl(QUrl(u)); return
+    from PySide6.QtWidgets import QMessageBox                  # 기관용: PC 인터넷 대신 휴대폰으로 열게 QR(그림은 exe에 미리 넣어 둠)
+    box = QMessageBox()
+    box.setWindowTitle('PC 상태 펫')
+    box.setIconPixmap(QPixmap(os.path.join(RES, 'ui', QR.get(u, 'qr_request.png'))).scaled(220, 220, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+    box.setText('휴대폰 카메라로 QR을 찍으면 열려요.')
+    box.setInformativeText(u)
+    copy = box.addButton('주소 복사', QMessageBox.ActionRole); box.addButton('닫기', QMessageBox.RejectRole)
+    box.exec()
+    if box.clickedButton() is copy:
+        QGuiApplication.clipboard().setText(u)
 KINDS = ['shiba', 'pome', 'samo']
 MAX_PETS = 8
 NEW_PET = {'char': 'shiba', 'show': True, 'size': 60, 'metric': 'cpu', 'name': ''}
@@ -252,6 +272,8 @@ user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
 user32.GetAncestor.restype = wintypes.HWND
 user32.GetForegroundWindow.restype = wintypes.HWND
+# HWND_TOPMOST(-1)를 64비트 핸들로 넘기려면 꼭 필요(없으면 '잘못된 창' 오류로 조용히 실패 → 다른 앱 뒤로 숨음)
+user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
 SHELL = ('Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd')
 
 
@@ -710,7 +732,7 @@ class DogWin(QWidget):
         m.addAction('📖 사용법', c.open_help)
         m.addSeparator()
         m.addAction('💡 개발 요청 남기기', lambda: open_url(REQUEST_URL))
-        m.addAction('🦴 간식 주기 (후원)', lambda: open_url(DONATE_URL))
+        m.addAction('🐾 같이 후원하기 (유기동물 간식 나눔)', lambda: open_url(DONATE_URL))
         m.exec(e.globalPos())
 
     def mouseMoveEvent(self, e):
@@ -1371,7 +1393,7 @@ def main():
     QLocalServer.removeServer(APP_KEY)
     server = QLocalServer()
     server.listen(APP_KEY)
-    if FROZEN:                                       # 이미 켜진 게 없을 때만(받는 중인 임시 폴더를 지우지 않게)
+    if FROZEN and not ORG:                           # 이미 켜진 게 없을 때만(받는 중인 임시 폴더를 지우지 않게)
         threading.Thread(target=updater.cleanup, args=(BASE,), daemon=True).start()   # 옮겨 둔 옛 파일 지우기
 
     s = load_settings()
@@ -1433,7 +1455,7 @@ def main():
     tray = QSystemTrayIcon(QIcon(os.path.join(RES, 'sprites', 'shiba', '08.png')))
     menu = QMenu()
     a_ver = QAction(verify.LABEL['checking'][0], menu)
-    a_ver.triggered.connect(lambda: QDesktopServices.openUrl(QUrl(verify.OFFICIAL_URL)))
+    a_ver.triggered.connect(lambda: open_url(verify.OFFICIAL_URL))
     menu.addAction(a_ver); menu.addSeparator()
     def upd_ver():
         a_ver.setText(f"{verify.LABEL[ctrl.integrity][0]} v{APP_VERSION}"
@@ -1441,78 +1463,80 @@ def main():
         a_ver.setEnabled(ctrl.integrity in ('modified', 'unofficial'))
     menu.aboutToShow.connect(upd_ver)
     menu.addAction('📅 일정', open_calendar)
-    # --- 자동 업데이트 ---
-    upd = {'busy': False, 'ready': None, 'msg': None, 'manual': False, 'failed': set()}
-    log_dir = os.path.dirname(SETTINGS)
+    if not ORG:                                     # 기관용 판은 업데이트 확인 자체가 없음
+        # --- 자동 업데이트 ---
+        upd = {'busy': False, 'ready': None, 'msg': None, 'manual': False, 'failed': set()}
+        log_dir = os.path.dirname(SETTINGS)
 
-    def upd_log(t):
-        try:
-            os.makedirs(log_dir, exist_ok=True)
-            open(os.path.join(log_dir, 'update.log'), 'a', encoding='utf-8').write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {t}\n')
-        except Exception:
-            pass
-
-    def upd_check(manual=False):
-        if upd['busy'] or upd['ready']:
-            return
-        if not FROZEN:
-            if manual:
-                tray.showMessage('PC 상태 펫', '소스로 실행 중이라 업데이트는 exe 판에서만 돼요.')
-            return
-        upd['busy'], upd['manual'] = True, manual
-        def work():
+        def upd_log(t):
             try:
-                ver, url = updater.latest()
-                mine = os.environ.get('PCPET_FAKE_VERSION', APP_VERSION)
-                if not updater.newer(mine, ver) or ver in upd['failed']:
-                    upd['msg'] = ('latest', ver); return
-                upd_log(f'새 판 {ver} 받는 중 (지금 {mine})')
-                root, work_dir = updater.prepare(BASE, url, log_dir)
-                upd['ready'] = (ver, root, work_dir)
-            except Exception as e:
-                upd['msg'] = ('error', str(e)); upd_log(f'업데이트 실패: {e!r}')
-                if 'ver' in locals():
-                    upd['failed'].add(ver)                 # 같은 판은 이번에 다시 안 받음
-            finally:
-                upd['busy'] = False
-        threading.Thread(target=work, daemon=True).start()
+                os.makedirs(log_dir, exist_ok=True)
+                open(os.path.join(log_dir, 'update.log'), 'a', encoding='utf-8').write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {t}\n')
+            except Exception:
+                pass
 
-    def upd_poll():
-        m, upd['msg'] = upd['msg'], None
-        if m and upd['manual']:
-            tray.showMessage('PC 상태 펫', f'지금이 최신 판이에요 (v{APP_VERSION}).' if m[0] == 'latest'
-                             else '업데이트를 확인하지 못했어요. 인터넷 연결을 확인해 주세요.')
-        if upd['ready']:
-            ver, root, work_dir = upd['ready']; upd['ready'] = None
-            for d in ctrl.dogs:
-                d.bubble, d.bubble_t = f'새 판 v{ver}로 바꿀게요!', 4.0
-            tray.showMessage('PC 상태 펫 업데이트', f'v{ver}로 바꾸고 다시 켜요. 설정·일정은 그대로예요.')
-            def go():
+        def upd_check(manual=False):
+            if upd['busy'] or upd['ready']:
+                return
+            if not FROZEN:
+                if manual:
+                    tray.showMessage('PC 상태 펫', '소스로 실행 중이라 업데이트는 exe 판에서만 돼요.')
+                return
+            upd['busy'], upd['manual'] = True, manual
+            def work():
                 try:
-                    save_settings(ctrl.s)
-                    updater.swap(BASE, root)
-                    upd_log(f'v{ver} 파일 바꿈 → 다시 켬')
-                    updater.restart(BASE, os.getpid())
-                    app.quit()
+                    ver, url = updater.latest()
+                    mine = os.environ.get('PCPET_FAKE_VERSION', APP_VERSION)
+                    if not updater.newer(mine, ver) or ver in upd['failed']:
+                        upd['msg'] = ('latest', ver); return
+                    upd_log(f'새 판 {ver} 받는 중 (지금 {mine})')
+                    root, work_dir = updater.prepare(BASE, url, log_dir)
+                    upd['ready'] = (ver, root, work_dir)
                 except Exception as e:
-                    upd_log(f'적용 실패(옛 판 그대로): {e!r}')
-                    upd['failed'].add(ver)
-            QTimer.singleShot(3500, go)
-    upd_timer = QTimer(); upd_timer.timeout.connect(upd_poll); upd_timer.start(1000)
-    auto = lambda: upd_check() if ctrl.s.get('auto_update', True) else None
-    QTimer.singleShot(int(os.environ.get('PCPET_UPDATE_DELAY', '20')) * 1000, auto)
-    upd_every = QTimer(); upd_every.timeout.connect(auto); upd_every.start(6 * 3600 * 1000)
-    ctrl._upd_timers = (upd_timer, upd_every)
+                    upd['msg'] = ('error', str(e)); upd_log(f'업데이트 실패: {e!r}')
+                    if 'ver' in locals():
+                        upd['failed'].add(ver)                 # 같은 판은 이번에 다시 안 받음
+                finally:
+                    upd['busy'] = False
+            threading.Thread(target=work, daemon=True).start()
+
+        def upd_poll():
+            m, upd['msg'] = upd['msg'], None
+            if m and upd['manual']:
+                tray.showMessage('PC 상태 펫', f'지금이 최신 판이에요 (v{APP_VERSION}).' if m[0] == 'latest'
+                                 else '업데이트를 확인하지 못했어요. 인터넷 연결을 확인해 주세요.')
+            if upd['ready']:
+                ver, root, work_dir = upd['ready']; upd['ready'] = None
+                for d in ctrl.dogs:
+                    d.bubble, d.bubble_t = f'새 판 v{ver}로 바꿀게요!', 4.0
+                tray.showMessage('PC 상태 펫 업데이트', f'v{ver}로 바꾸고 다시 켜요. 설정·일정은 그대로예요.')
+                def go():
+                    try:
+                        save_settings(ctrl.s)
+                        updater.swap(BASE, root)
+                        upd_log(f'v{ver} 파일 바꿈 → 다시 켬')
+                        updater.restart(BASE, os.getpid())
+                        app.quit()
+                    except Exception as e:
+                        upd_log(f'적용 실패(옛 판 그대로): {e!r}')
+                        upd['failed'].add(ver)
+                QTimer.singleShot(3500, go)
+        upd_timer = QTimer(); upd_timer.timeout.connect(upd_poll); upd_timer.start(1000)
+        auto = lambda: upd_check() if ctrl.s.get('auto_update', True) else None
+        QTimer.singleShot(int(os.environ.get('PCPET_UPDATE_DELAY', '20')) * 1000, auto)
+        upd_every = QTimer(); upd_every.timeout.connect(auto); upd_every.start(6 * 3600 * 1000)
+        ctrl._upd_timers = (upd_timer, upd_every)
 
     a_set = QAction('설정 열기', menu); a_set.triggered.connect(open_settings); menu.addAction(a_set)
     a_help = QAction('사용법', menu); a_help.triggered.connect(open_help); menu.addAction(a_help)
     menu.addAction('💡 개발 요청 남기기', lambda: open_url(REQUEST_URL))
-    menu.addAction('🦴 간식 주기 (후원)', lambda: open_url(DONATE_URL))
-    a_auto = QAction('🔄 자동 업데이트', menu, checkable=True); a_auto.setChecked(ctrl.s.get('auto_update', True))
-    def set_auto(on):
-        ctrl.s['auto_update'] = on; save_settings(ctrl.s)
-    a_auto.toggled.connect(set_auto); menu.addAction(a_auto)
-    menu.addAction('업데이트 확인', lambda: upd_check(manual=True))
+    menu.addAction('🐾 같이 후원하기 (유기동물 간식 나눔)', lambda: open_url(DONATE_URL))
+    if not ORG:
+        a_auto = QAction('🔄 자동 업데이트', menu, checkable=True); a_auto.setChecked(ctrl.s.get('auto_update', True))
+        def set_auto(on):
+            ctrl.s['auto_update'] = on; save_settings(ctrl.s)
+        a_auto.toggled.connect(set_auto); menu.addAction(a_auto)
+        menu.addAction('업데이트 확인', lambda: upd_check(manual=True))
     a_call = QAction('모두 바닥으로 부르기', menu); a_call.triggered.connect(ctrl.call_all); menu.addAction(a_call)
     hide = QAction('잠시 숨기기', menu, checkable=True)
     def toggle_hide(on):

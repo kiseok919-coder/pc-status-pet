@@ -4,3 +4,4 @@ dist/
 *.spec
 settings.json
 release/
+dist_offline/

@@ -1,4 +1,4 @@
-# PC 상태 펫 (PC Status Pet)
+﻿# PC 상태 펫 (PC Status Pet)
 
 작업표시줄 위를 봉제 인형 펫들이 걸어 다니면서 **내 PC의 CPU·메모리·배터리**를 몸으로 보여 줍니다.
 숫자가 높으면 뛰어다니고, 한가하면 눕고, 졸리면 잡니다. Windows 10/11용.
@@ -38,12 +38,19 @@
 - 설정 파일: `%APPDATA%\PC상태펫\settings.json` (일정도 여기에만 저장)
 - v1.4부터는 새 판이 나오면 **자동으로 업데이트**됩니다. v1.3.1 이하를 쓰고 있다면 이번 한 번만 새로 받아 주세요 (같은 폴더에 덮어 풀면 설정은 그대로)
 - 지우기: 설정에서 자동 실행을 끈 뒤 폴더를 지우면 끝
-- 백신 검사(VirusTotal, v1.4.0): [exe](https://www.virustotal.com/gui/file/f7ffe91527f890ea205b4d9f7606482bd7209dfc2511fa0bbde0740c9a8f671e) 3/69 — 머신러닝 추정 엔진 3곳(Arctic Wolf·SecureAge·Skyhigh)만 잡았고 Microsoft Defender·V3·카스퍼스키·비트디펜더·ESET 등 주요 백신은 깨끗합니다. PyInstaller로 묶은 exe에 흔한 오탐이며, 소스 코드는 이 저장소에 전부 공개되어 있습니다. 받은 파일이 공식 판인지는 앱 설정 창 아래 '✅ 공식 판' 표시로 확인할 수 있습니다.
+- 백신 검사(VirusTotal, v1.4.1): [일반 판 exe](https://www.virustotal.com/gui/file/63e8631e53fd451bfa1bf04ee00f7628f6c30f27a117541b2bb5c73c41201695) · [기관용 판 exe](https://www.virustotal.com/gui/file/dc5fb2803348dde53c66ccb83a5946409e36f2905b59afae94d5123e75a75da6) 둘 다 2/73 — 머신러닝 추정 엔진 2곳(Panda·Trapmine)만 잡았고 Microsoft Defender·V3·알약·바이로봇·카스퍼스키·비트디펜더·ESET 등은 깨끗합니다. 소스 코드는 이 저장소에 전부 공개되어 있습니다. 받은 파일이 공식 판인지는 앱 설정 창 아래 '✅ 공식 판' 표시로 확인할 수 있습니다.
+
+## 학교·공공기관 PC (기관용 판)
+인터넷 접속을 아예 하지 않는 판입니다. Releases의 `PC-Status-Pet-offline-windows.zip`을 받으세요.
+- **인터넷 접속 0**: 자동 업데이트 모듈을 프로그램에서 빼고 묶었습니다. 새 판은 직접 받아 덮어 풀면 됩니다
+- 💡 개발 요청 · 🐾 후원 · 정품 확인 버튼은 브라우저를 열지 않고 **QR 창**을 띄웁니다 (휴대폰으로 찍거나 주소 복사)
+- 관리자 권한·드라이버·서비스 설치 없음, 레지스트리는 자동 실행을 켰을 때 현재 사용자 Run 값 하나만
+- 전산 담당자용 설명이 필요하면 [개발 요청판](https://pcpet-ideas.web.app/)에 남겨 주세요
 
 ## 개인정보
 내 정보는 어디에도 보내지 않습니다. CPU·메모리 같은 숫자와 일정은 내 PC 안에서만 읽고 저장합니다.
 ('인터넷' 숫자도 내 PC의 송수신 속도를 잴 뿐입니다.)
-인터넷 접속은 **업데이트 확인** 하나뿐입니다: 켤 때와 6시간마다 GitHub(api.github.com)에서 최신 판 번호를 보고, 새 판이면 GitHub에서 zip을 받습니다. 트레이 메뉴 '🔄 자동 업데이트'를 끄면 접속하지 않습니다.
+인터넷 접속은 (일반 판에서) **업데이트 확인** 하나뿐입니다: 켤 때와 6시간마다 GitHub(api.github.com)에서 최신 판 번호를 보고, 새 판이면 GitHub에서 zip을 받습니다. 트레이 메뉴 '🔄 자동 업데이트'를 끄면 접속하지 않습니다.
 
 ## 소스로 실행 · 직접 빌드
 ```powershell
@@ -51,6 +58,7 @@ pip install -r requirements.txt
 pythonw app.py                 # 실행
 python tests\check_chars.py    # 캐릭터 9종 시험
 pip install pyinstaller; .\build.ps1   # dist\PC상태펫\PC상태펫.exe
+.\build.ps1 -Offline                   # 기관용 판: dist_offline\PC상태펫
 ```
 글꼴 Gmarket Sans가 프로그램 안에 들어 있어 따로 설치할 필요가 없습니다.
 
