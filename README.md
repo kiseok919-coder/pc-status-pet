@@ -38,7 +38,7 @@
 - 설정 파일: `%APPDATA%\PC상태펫\settings.json` (일정도 여기에만 저장)
 - v1.4부터는 새 판이 나오면 **자동으로 업데이트**됩니다. v1.3.1 이하를 쓰고 있다면 이번 한 번만 새로 받아 주세요 (같은 폴더에 덮어 풀면 설정은 그대로)
 - 지우기: 설정에서 자동 실행을 끈 뒤 폴더를 지우면 끝
-- 백신 검사(VirusTotal, v1.4.1): [일반 판 exe](https://www.virustotal.com/gui/file/ded70e4b0363ccb5715b31b28aa8994b2b8a6437e76d95d7df2fafde01c0b90e) · [기관용 판 exe](https://www.virustotal.com/gui/file/125859ea004e3ab2f7ac39d0e4ac610e770847ffcc78237b7d07bf45c918f7ab) 둘 다 1/73 — 머신러닝 추정 엔진 1곳(Trapmine)만 잡았고 Microsoft Defender·V3·알약·바이로봇·카스퍼스키·비트디펜더·ESET 등은 깨끗합니다. 소스 코드는 이 저장소에 전부 공개되어 있습니다. 받은 파일이 공식 판인지는 앱 설정 창 아래 '✅ 공식 판' 표시로 확인할 수 있습니다.
+- 백신 검사(VirusTotal, v1.4.2): [일반 판 exe](https://www.virustotal.com/gui/file/dc7efb4a6a7d2344821252359507cf9f1adf4cee566e60936f2f15c1d881117a) · [기관용 판 exe](https://www.virustotal.com/gui/file/6ce1cce01b0e989e9e3cf093f32d43f65b4eef7ac0ab3a447383a706e40ba996) 둘 다 2/74 — 머신러닝·자동 추정 엔진 2곳(Bkav Pro·Trapmine)만 잡았고 Microsoft Defender·V3·알약·바이로봇·카스퍼스키·비트디펜더·ESET 등은 깨끗합니다. 소스 코드는 이 저장소에 전부 공개되어 있습니다. 받은 파일이 공식 판인지는 앱 설정 창 아래 '✅ 공식 판' 표시로 확인할 수 있습니다.
 
 ## 학교·공공기관 PC (기관용 판)
 인터넷 접속을 아예 하지 않는 판입니다. Releases의 `PC-Status-Pet-offline-windows.zip`을 받으세요.

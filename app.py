@@ -1,4 +1,5 @@
 # PC 상태 펫 v18 — 작업표시줄 위를 걸어다니는 펫 3마리
+#   v18(1.4.2): 9종 걷기·천장·벽 12장 새 그림 · 천장·벽은 당길 때만 이동 · 입체 땀방울 · 날리면 25%만 벽에 붙음
 #   v18(1.4.1): 🐾 같이 후원하기(유기동물 간식 나눔) — 후원금은 AI 도구비·서버비 빼고 전부 유기동물 보호소, 내역 매달 공개
 #        + 기관용 판(org.flag: 인터넷 안 씀·자동 업데이트 빠짐·링크는 QR) · 다른 앱 뒤로 숨던 문제 고침(SetWindowPos argtypes: HWND_TOPMOST가 64비트에서 조용히 실패하던 것)
 #   v17: 🔄 자동 업데이트(켤 때 20초 뒤·6시간마다 GitHub 최신 판 확인 → 받고 공식 서명 맞을 때만 바꾸고 다시 켬, updater.py)
@@ -28,7 +29,7 @@ from ctypes import wintypes
 import psutil
 from PySide6.QtCore import Qt, QTimer, QRectF, QPointF, QPoint, QEvent, QUrl
 from PySide6.QtGui import (QDesktopServices, QGuiApplication, QPainter, QImage, QPixmap, QFont, QColor, QCursor,
-                           QIcon, QAction, QTransform, QPainterPath, QFontMetricsF)
+                           QIcon, QAction, QTransform, QPainterPath, QFontMetricsF, QRadialGradient)
 from PySide6.QtWidgets import QApplication, QWidget, QSystemTrayIcon, QMenu, QWidgetAction, QLabel, QToolTip
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
@@ -42,7 +43,7 @@ if not ORG:
 SETTINGS = os.path.join(os.environ.get('APPDATA', BASE), 'PC상태펫', 'settings.json')
 OLD_SETTINGS = os.path.join(BASE, 'settings.json')   # v9까지는 exe 옆에 저장
 APP_KEY = 'PC상태펫'
-APP_VERSION = '1.4.1'
+APP_VERSION = '1.4.2'
 REQUEST_URL = 'https://pcpet-ideas.web.app/'
 DONATE_URL = 'https://pcpet-ideas.web.app/donate/'     # 카카오페이 링크는 휴대폰에서만 열려서 QR 안내 페이지로
 
@@ -174,6 +175,23 @@ def set_autostart(on):
 
 
 # ---------- PC 상태 ----------
+def draw_drop(p, x, y, s, ang, a):
+    """입체 물방울: 아래 둥글고 위 뾰족, 왼쪽 위 밝은 그러데이션 + 흰 반짝이. s=폭, ang=도, a=투명도"""
+    if a <= 0:
+        return
+    r = s / 2
+    p.save(); p.translate(x, y); p.rotate(ang); p.setOpacity(a)
+    path = QPainterPath(); path.moveTo(0, -1.5 * r)
+    path.cubicTo(0.35 * r, -0.9 * r, r, -0.45 * r, r, 0.05 * r)
+    path.arcTo(QRectF(-r, -0.95 * r, 2 * r, 2 * r), 0, -180)
+    path.cubicTo(-r, -0.45 * r, -0.35 * r, -0.9 * r, 0, -1.5 * r)
+    g = QRadialGradient(QPointF(-0.35 * r, -0.25 * r), 1.6 * r)
+    g.setColorAt(0, QColor(205, 240, 255)); g.setColorAt(0.55, QColor(95, 175, 240)); g.setColorAt(1, QColor(45, 120, 215))
+    p.fillPath(path, g)
+    p.setPen(Qt.NoPen); p.setBrush(QColor(255, 255, 255, 230))
+    p.drawEllipse(QRectF(-0.62 * r, -0.55 * r, 0.36 * r, 0.52 * r))
+    p.restore()
+
 class Stats:
     def __init__(self, s=None):
         self.s = s if s is not None else {}          # 일정('cal') 이름표에 씀
@@ -425,6 +443,7 @@ class Dog:
         self.vx = self.vy = 0.0
         self.mode = 'ground'
         self.gentle = False
+        self.stick_ok = False
         self.angle = self.spin = 0.0
         self.squash = 1.0
         self.impact = 0.0
@@ -460,6 +479,10 @@ class Dog:
         self.walk = info.get('walk', [0, 1, 2, 3])
         self.climb_f = info.get('climb')          # 벽 타기 프레임 (옛 sprites엔 없음 → 안 탐)
         self.ceil_f = info.get('ceil')
+        # 넘김 빠르기: 옛 4장 그림은 그대로, 새 12장은 한 바퀴 1.2초(벽)·1.6초(천장)
+        self.climb_fps = 6 if len(self.climb_f or ()) <= 4 else len(self.climb_f) / 1.2
+        self.ceil_fps = 4 if len(self.ceil_f or ()) <= 4 else len(self.ceil_f) / 1.6
+        self.climb_pull, self.ceil_pull = info.get('climb_pull'), info.get('ceil_pull')
         self.para_f, self.super_f = info.get('para'), info.get('super')
         self.hero = info.get('hero')               # 캐릭터마다 그림 수가 달라 번호도 따로
         self.imgs = [QImage(os.path.join(d, f'{i:02d}.png')) for i in range(len(self.meta))]
@@ -581,11 +604,11 @@ class Dog:
                 return self.super_f
             return STILL['fly']
         if self.mode == 'wall':
-            return self.climb_f[int(self.t * 6) % len(self.climb_f)]
+            return self.climb_f[int(self.t * self.climb_fps) % len(self.climb_f)]
         if self.mode == 'ceil':
-            return self.ceil_f[int(self.t * 4) % len(self.ceil_f)]
+            return self.ceil_f[int(self.t * self.ceil_fps) % len(self.ceil_f)]
         if self.pose == 'walk':
-            return self.walk[int(self.t * self.fps) % len(self.walk)]
+            return self.walk[int(self.t * self.fps * len(self.walk) / 8) % len(self.walk)]   # fps는 8장 기준: 12장이면 같은 걸음 빠르기로 더 빨리 넘김
         if self.pose == 'run':
             return RUN[int(self.t * self.fps) % 4]
         if self.pose == 'shake':
@@ -757,6 +780,7 @@ class DogWin(QWidget):
         if sp > 3500:
             vx, vy = vx / sp * 3500, vy / sp * 3500
         d.gentle = sp < 250
+        d.stick_ok = random.random() < Ctrl.STICK_CHANCE   # 한 번 날릴 때 한 번만 정함(튕기며 여러 번 닿아도 같음)
         d.vx, d.vy = (0.0, 0.0) if d.gentle else (vx, vy)
         d.spin = 0.0 if d.gentle else max(-900, min(900, vx * 0.45))
         if abs(vx) > 50:
@@ -792,10 +816,11 @@ class DogWin(QWidget):
         p.setFont(font)
         fm = QFontMetricsF(font)
         if d.mode == 'ground':
-            if d.sweat and d.pose == 'run':
-                f2 = QFont(font); f2.setPixelSize(int(self.fpx * 1.3)); p.setFont(f2)
-                p.drawText(QPointF(cx + d.dir * w * 0.2, top + self.fpx * 1.2), '💦')
-                p.setFont(font)
+            if d.sweat and d.pose == 'run':           # 입체 물방울 3개가 머리 뒤에서 톡톡 튀어 뒤로 떨어짐
+                for j in range(3):
+                    t = (d.t * 1.6 + j / 3) % 1.0
+                    draw_drop(p, cx + d.dir * (w * 0.12 - w * 0.42 * t), top + h * 0.12 - h * 0.25 * t + h * 0.6 * t * t,
+                              max(6.0, h * 0.08), -d.dir * (25 + 50 * t), 1.0 if t < 0.6 else (1 - t) / 0.4)
             if d.pose == 'sleep':
                 p.setPen(QColor(90, 110, 160))
                 p.drawText(QPointF(cx + w * 0.2, top - 2), 'z' * (1 + int(d.t * 1.5) % 3))
@@ -1071,7 +1096,7 @@ class Ctrl:
             w.place()
             key = (d.frame(), d.dir, d.mode, round(d.angle), round(d.squash, 2), d.pose, d.sweat,
                    d.label(self.stats) if mode != 'hidden' else '', d.hover, d.bubble if d.bubble_t > 0 else '',
-                   int(d.t * 6) if d.pose in ('sleep', 'dizzy') or d.bubble_t > 0 else 0, round(d.puff, 2), d.size, mode)
+                   int(d.t * 6) if d.pose in ('sleep', 'dizzy') or d.bubble_t > 0 else 0, int(d.t * 24) if d.sweat and d.pose == 'run' else 0, round(d.puff, 2), d.size, mode)
             if key != getattr(w, '_key', None):        # 바뀐 게 있을 때만 다시 그림
                 w._key = key
                 w.update()
@@ -1264,12 +1289,14 @@ class Ctrl:
         d.py = sb - h2 / 2
 
     STICK_MAX = 1400            # 이보다 세게 부딪히면 붙지 않고 튕김
+    STICK_CHANCE = 0.25         # 날려서 부딪혔을 때 붙을 확률(나머지는 튕김), 살짝 놓을 땐 항상 붙음
 
     def stick(self, d, where, side, speed):
         """던진 강아지가 벽·천장에 닿음: 붙으면 True"""
         mode = self.s.get('climb', 'all')
         if (mode == 'off' or not d.climb_f or speed > self.STICK_MAX
-                or (where == 'ceil' and (mode != 'all' or not d.ceil_f))):
+                or (where == 'ceil' and (mode != 'all' or not d.ceil_f))
+                or (speed > 0 and not d.stick_ok)):
             return False
         scr = SCR.nearest(d.px, d.py)
         sl, st_, sr, sb = scr['a']
@@ -1328,6 +1355,15 @@ class Ctrl:
                 t = pick
         d.drop(vx, vy, t)
 
+    @staticmethod
+    def pull(d, frames, fps, phase):
+        """그림 한 바퀴에 두 번 '쭉 당기는' 순간에만 빨리 가고 발 옮길 땐 거의 멈춤(평균 1배).
+        phase = 2*(당기는 순간이 한 바퀴의 몇 %인지) - 0.5, info.json에 그림마다 적음"""
+        if phase is None:
+            return 1.0
+        u = (d.t * fps / len(frames)) % 1.0
+        return 1 - 0.9 * math.cos(2 * math.pi * (2 * u - phase))
+
     def climb(self, d, dt, w, h):
         if self.startle(d, w, h):
             return
@@ -1338,7 +1374,7 @@ class Ctrl:
         d.climb_t += dt
         if d.mode == 'wall':
             d.px = sr - w / 2 if d.side > 0 else sl + w / 2
-            d.py -= 34 * k * dt
+            d.py -= 34 * k * dt * self.pull(d, d.climb_f, d.climb_fps, d.climb_pull)
             edge_x = sr + 2 if d.side > 0 else sl - 3
             if SCR.at(edge_x, d.py) is not None:          # 옆 모니터가 나오면 그쪽으로 폴짝
                 d.drop(d.side * 200, -250); return
@@ -1355,7 +1391,7 @@ class Ctrl:
             return
         # 천장
         d.py = st_ + h / 2
-        d.px += d.dir * 28 * k * dt
+        d.px += d.dir * 28 * k * dt * self.pull(d, d.ceil_f, d.ceil_fps, d.ceil_pull)
         if (SCR.at(d.px, st_ - 5) is not None or random.random() < dt * 0.06
                 or d.px - w / 2 < sl or d.px + w / 2 > sr or (d.dir > 0 and d.px > sr - 150)):
             self.trick_drop(d, d.dir * 80, 0, 'ceil')      # 오른쪽 위 닫기 버튼 쪽 구석은 피함

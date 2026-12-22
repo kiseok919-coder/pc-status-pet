@@ -1,16 +1,16 @@
 ﻿# PyInstaller --version-file: exe 속성 '자세히'에 보이는 제품 정보(없으면 백신 머신러닝 오탐이 잦음)
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(1, 4, 1, 0), prodvers=(1, 4, 1, 0), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
+  ffi=FixedFileInfo(filevers=(1, 4, 2, 0), prodvers=(1, 4, 2, 0), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('041204B0', [
       StringStruct('CompanyName', 'Hoozit'),
       StringStruct('FileDescription', 'PC Status Pet (offline edition for managed PCs) - shows CPU, memory and battery'),
-      StringStruct('FileVersion', '1.4.1'),
+      StringStruct('FileVersion', '1.4.2'),
       StringStruct('InternalName', 'PC-Status-Pet'),
       StringStruct('LegalCopyright', 'Code MIT, artwork (c) 2026 Hoozit'),
       StringStruct('OriginalFilename', 'PC-Status-Pet.exe'),
       StringStruct('ProductName', 'PC Status Pet Offline'),
-      StringStruct('ProductVersion', '1.4.1')])]),
+      StringStruct('ProductVersion', '1.4.2')])]),
     VarFileInfo([VarStruct('Translation', [1042, 1200])])
   ]
 )
